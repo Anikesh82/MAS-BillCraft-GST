@@ -10,71 +10,71 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimaryLight,
-    onPrimary = EmeraldOnPrimaryLight,
-    primaryContainer = EmeraldPrimaryContainerLight,
-    onPrimaryContainer = EmeraldOnPrimaryContainerLight,
-    secondary = SlateTealSecondaryLight,
-    onSecondary = SlateTealOnSecondaryLight,
-    secondaryContainer = SlateTealSecondaryContainerLight,
-    onSecondaryContainer = SlateTealOnSecondaryContainerLight,
-    tertiary = AmberTertiaryLight,
-    onTertiary = AmberOnTertiaryLight,
-    tertiaryContainer = AmberTertiaryContainerLight,
-    onTertiaryContainer = AmberOnTertiaryContainerLight,
-    background = SlateBackgroundLight,
-    onBackground = SlateOnBackgroundLight,
-    surface = SlateSurfaceLight,
-    onSurface = SlateOnBackgroundLight,
-    surfaceVariant = SlateSurfaceVariantLight,
-    onSurfaceVariant = SlateOnSurfaceVariantLight,
-    surfaceContainerLow = SlateSurfaceContainerLowLight,
-    surfaceContainer = SlateSurfaceLight,
-    surfaceContainerHigh = SlateSurfaceContainerHighLight,
-    outline = SlateOutlineLight,
-    outlineVariant = SlateOutlineVariantLight,
-    error = CoralErrorLight,
-    onError = CoralOnErrorLight,
-    errorContainer = CoralErrorContainerLight,
-    onErrorContainer = CoralOnErrorContainerLight
+    primary = InkPrimaryLight,
+    onPrimary = InkOnPrimaryLight,
+    primaryContainer = InkPrimaryContainerLight,
+    onPrimaryContainer = InkOnPrimaryContainerLight,
+    secondary = GraphiteSecondaryLight,
+    onSecondary = GraphiteOnSecondaryLight,
+    secondaryContainer = GraphiteSecondaryContainerLight,
+    onSecondaryContainer = GraphiteOnSecondaryContainerLight,
+    tertiary = UmberTertiaryLight,
+    onTertiary = UmberOnTertiaryLight,
+    tertiaryContainer = UmberTertiaryContainerLight,
+    onTertiaryContainer = UmberOnTertiaryContainerLight,
+    background = PaperBackgroundLight,
+    onBackground = PaperOnBackgroundLight,
+    surface = PaperSurfaceLight,
+    onSurface = PaperOnBackgroundLight,
+    surfaceVariant = PaperSurfaceVariantLight,
+    onSurfaceVariant = PaperOnSurfaceVariantLight,
+    surfaceContainerLow = PaperSurfaceContainerLowLight,
+    surfaceContainer = PaperSurfaceLight,
+    surfaceContainerHigh = PaperSurfaceContainerHighLight,
+    outline = PaperOutlineLight,
+    outlineVariant = PaperOutlineVariantLight,
+    error = BrickErrorLight,
+    onError = BrickOnErrorLight,
+    errorContainer = BrickErrorContainerLight,
+    onErrorContainer = BrickOnErrorContainerLight
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldPrimaryDark,
-    onPrimary = EmeraldOnPrimaryDark,
-    primaryContainer = EmeraldPrimaryContainerDark,
-    onPrimaryContainer = EmeraldOnPrimaryContainerDark,
-    secondary = SlateTealSecondaryDark,
-    onSecondary = SlateTealOnSecondaryDark,
-    secondaryContainer = SlateTealSecondaryContainerDark,
-    onSecondaryContainer = SlateTealOnSecondaryContainerDark,
-    tertiary = AmberTertiaryDark,
-    onTertiary = AmberOnTertiaryDark,
-    tertiaryContainer = AmberTertiaryContainerDark,
-    onTertiaryContainer = AmberOnTertiaryContainerDark,
-    background = SlateBackgroundDark,
-    onBackground = SlateOnBackgroundDark,
-    surface = SlateSurfaceDark,
-    onSurface = SlateOnBackgroundDark,
-    surfaceVariant = SlateSurfaceVariantDark,
-    onSurfaceVariant = SlateOnSurfaceVariantDark,
-    surfaceContainerLow = SlateSurfaceContainerLowDark,
-    surfaceContainer = SlateSurfaceDark,
-    surfaceContainerHigh = SlateSurfaceContainerHighDark,
-    outline = SlateOutlineDark,
-    outlineVariant = SlateOutlineVariantDark,
-    error = CoralErrorDark,
-    onError = CoralOnErrorDark,
-    errorContainer = CoralErrorContainerDark,
-    onErrorContainer = CoralOnErrorContainerDark
+    primary = InkPrimaryDark,
+    onPrimary = InkOnPrimaryDark,
+    primaryContainer = InkPrimaryContainerDark,
+    onPrimaryContainer = InkOnPrimaryContainerDark,
+    secondary = GraphiteSecondaryDark,
+    onSecondary = GraphiteOnSecondaryDark,
+    secondaryContainer = GraphiteSecondaryContainerDark,
+    onSecondaryContainer = GraphiteOnSecondaryContainerDark,
+    tertiary = UmberTertiaryDark,
+    onTertiary = UmberOnTertiaryDark,
+    tertiaryContainer = UmberTertiaryContainerDark,
+    onTertiaryContainer = UmberOnTertiaryContainerDark,
+    background = PaperBackgroundDark,
+    onBackground = PaperOnBackgroundDark,
+    surface = PaperSurfaceDark,
+    onSurface = PaperOnBackgroundDark,
+    surfaceVariant = PaperSurfaceVariantDark,
+    onSurfaceVariant = PaperOnSurfaceVariantDark,
+    surfaceContainerLow = PaperSurfaceContainerLowDark,
+    surfaceContainer = PaperSurfaceDark,
+    surfaceContainerHigh = PaperSurfaceContainerHighDark,
+    outline = PaperOutlineDark,
+    outlineVariant = PaperOutlineVariantDark,
+    error = BrickErrorDark,
+    onError = BrickOnErrorDark,
+    errorContainer = BrickErrorContainerDark,
+    onErrorContainer = BrickOnErrorContainerDark
 )
 
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
@@ -82,7 +82,7 @@ fun BillCraftTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    // Use intentional Crisp Emerald & Slate Fintech palette rather than overriding with dynamic wallpaper colors
+    // Matte Charcoal Ink & Warm Paper editorial accounting palette
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
     MaterialTheme(

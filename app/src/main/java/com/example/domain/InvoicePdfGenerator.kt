@@ -50,16 +50,39 @@ object InvoicePdfGenerator {
         context: Context,
         invoice: Invoice,
         logoBitmap: Bitmap? = null,
-        watermarkEnabled: Boolean = true
+        watermarkEnabled: Boolean = true,
+        template: InvoiceTemplate = InvoiceTemplate.CLASSIC_BORDERED
     ): File {
         val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
         val safeName = invoice.invoiceNumber
             .replace(Regex("[^A-Za-z0-9_\\-]"), "_")
             .ifBlank { "GST_Invoice" }
-        val outputFile = File(dir, "${safeName}.pdf")
+        val suffix = if (template == InvoiceTemplate.CLASSIC_BORDERED) "" else "_${template.id}"
+        val outputFile = File(dir, "${safeName}${suffix}.pdf")
 
         val document = PdfDocument()
         try {
+            if (template == InvoiceTemplate.MODERN_LEDGER) {
+                AlternativeInvoicePdfRenderers.renderModernLedger(
+                    document = document,
+                    invoice = invoice,
+                    logoBitmap = logoBitmap,
+                    watermarkEnabled = watermarkEnabled
+                )
+                FileOutputStream(outputFile).use { fos -> document.writeTo(fos) }
+                return outputFile
+            }
+            if (template == InvoiceTemplate.MINIMAL_EXECUTIVE) {
+                AlternativeInvoicePdfRenderers.renderMinimalExecutive(
+                    document = document,
+                    invoice = invoice,
+                    logoBitmap = logoBitmap,
+                    watermarkEnabled = watermarkEnabled
+                )
+                FileOutputStream(outputFile).use { fos -> document.writeTo(fos) }
+                return outputFile
+            }
+
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
                 style = Paint.Style.STROKE

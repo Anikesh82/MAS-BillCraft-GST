@@ -1,0 +1,388 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import {
+  BusinessProfile,
+  ClientRef,
+  DraftBill,
+  InvoiceRecord,
+  WebAppState,
+} from '@/lib/types';
+import { buildInvoiceNumber, createEmptyDraft, todayISO } from '@/lib/billingMath';
+import { createDefaultProfile, loadWebAppState, saveWebAppState } from '@/lib/storage';
+import { CreateBillView } from '@/components/CreateBillView';
+import { DashboardView } from '@/components/DashboardView';
+import { HistoryView } from '@/components/HistoryView';
+import { ClientsView } from '@/components/ClientsView';
+import { ProfileView } from '@/components/ProfileView';
+import { DownloadAppView } from '@/components/DownloadAppView';
+import {
+  Building2,
+  FilePlus2,
+  History,
+  LayoutDashboard,
+  Smartphone,
+  Users,
+} from 'lucide-react';
+
+type TabKey = 'create' | 'dashboard' | 'history' | 'clients' | 'profile' | 'download';
+
+export default function BillCraftWebWorkspace() {
+  const [mounted, setMounted] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabKey>('create');
+  const [state, setState] = useState<WebAppState>({
+    profile: createDefaultProfile(),
+    clients: [],
+    bills: [],
+  });
+  const [draft, setDraft] = useState<DraftBill>(() => createEmptyDraft(createDefaultProfile()));
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    const loaded = loadWebAppState();
+    setState(loaded);
+    setDraft(createEmptyDraft(loaded.profile));
+    setMounted(true);
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  const commitState = (next: WebAppState) => {
+    setState(next);
+    saveWebAppState(next);
+  };
+
+  const handleSaveProfile = (nextProfile: BusinessProfile) => {
+    const nextState: WebAppState = { ...state, profile: nextProfile };
+    commitState(nextState);
+    setDraft((prev) => ({
+      ...prev,
+      invoiceNo: prev.viewingHistoryId ? prev.invoiceNo : buildInvoiceNumber(nextProfile),
+      templateId: prev.viewingHistoryId ? prev.templateId : nextProfile.defaultTemplate,
+    }));
+    setActiveTab('create');
+    showToast('Business profile saved locally.');
+  };
+
+  const handleImportState = (imported: WebAppState) => {
+    commitState(imported);
+    setDraft(createEmptyDraft(imported.profile));
+    showToast('Backup restored successfully.');
+  };
+
+  const handleSaveClient = (client: ClientRef) => {
+    const exists = state.clients.some((c) => c.id === client.id);
+    const nextClients = exists
+      ? state.clients.map((c) => (c.id === client.id ? client : c))
+      : [client, ...state.clients];
+    commitState({ ...state, clients: nextClients });
+    showToast(`Saved client "${client.accountName}".`);
+  };
+
+  const handleSaveClientFromDraft = () => {
+    const name = draft.ref.accountName.trim();
+    if (!name) {
+      showToast('Enter a Client Name before saving.');
+      return;
+    }
+    const existing = state.clients.find(
+      (c) => c.accountName.trim().toLowerCase() === name.toLowerCase()
+    );
+    handleSaveClient({
+      ...draft.ref,
+      id: existing?.id || `cli_${Date.now()}`,
+      accountName: name,
+    });
+  };
+
+  const handleDeleteClient = (clientId: string) => {
+    commitState({
+      ...state,
+      clients: state.clients.filter((c) => c.id !== clientId),
+    });
+    showToast('Client removed.');
+  };
+
+  const handleBillClient = (client: ClientRef) => {
+    const next = createEmptyDraft(state.profile);
+    next.ref = { ...client };
+    setDraft(next);
+    setActiveTab('create');
+    showToast(`Loaded "${client.accountName}" into a new bill.`);
+  };
+
+  const handleIssueAndPrint = () => {
+    if (!draft.ref.accountName.trim()) {
+      showToast('Please enter a Client / Account Name first.');
+      return;
+    }
+    const hasItems = draft.items.some(
+      (i) => i.description.trim() !== '' || (parseFloat(i.amount) || 0) > 0
+    );
+    if (!hasItems) {
+      showToast('Please add at least one line item with an amount.');
+      return;
+    }
+
+    const record: InvoiceRecord = {
+      id: draft.viewingHistoryId || `inv_${Date.now()}`,
+      invoiceNo: draft.invoiceNo.trim() || buildInvoiceNumber(state.profile),
+      date: draft.date || todayISO(),
+      dueDate: draft.dueDate,
+      status: draft.status,
+      currencyCode: draft.currencyCode,
+      tax1Label: draft.tax1Label,
+      tax1Rate: draft.tax1Rate,
+      tax2Label: draft.tax2Label,
+      tax2Rate: draft.tax2Rate,
+      useDualTax: draft.useDualTax,
+      templateId: draft.templateId,
+      ref: { ...draft.ref },
+      items: draft.items.map((i) => ({ ...i })),
+      roundOff: draft.roundOff,
+      issuedAt: new Date().toISOString(),
+    };
+
+    const existingIdx = state.bills.findIndex((b) => b.id === record.id);
+    const nextBills =
+      existingIdx >= 0
+        ? state.bills.map((b) => (b.id === record.id ? record : b))
+        : [record, ...state.bills];
+
+    const autoNo = buildInvoiceNumber(state.profile);
+    const shouldIncrementSeq = existingIdx < 0 && record.invoiceNo === autoNo;
+    const nextProfile: BusinessProfile = shouldIncrementSeq
+      ? { ...state.profile, nextSeq: (state.profile.nextSeq || 1) + 1 }
+      : state.profile;
+
+    commitState({
+      ...state,
+      profile: nextProfile,
+      bills: nextBills,
+    });
+
+    showToast(`Issued ${record.invoiceNo}. Opening print / PDF dialog...`);
+    window.setTimeout(() => {
+      window.print();
+    }, 120);
+  };
+
+  const handleOpenBill = (bill: InvoiceRecord) => {
+    setDraft({
+      invoiceNo: bill.invoiceNo,
+      date: bill.date,
+      dueDate: bill.dueDate || '',
+      status: bill.status,
+      currencyCode: bill.currencyCode,
+      tax1Label: bill.tax1Label,
+      tax1Rate: bill.tax1Rate,
+      tax2Label: bill.tax2Label,
+      tax2Rate: bill.tax2Rate,
+      useDualTax: bill.useDualTax,
+      templateId: bill.templateId || 'classic_bordered',
+      ref: { ...bill.ref },
+      items: bill.items.map((i) => ({ ...i })),
+      roundOff: bill.roundOff,
+      viewingHistoryId: bill.id,
+    });
+    setActiveTab('create');
+  };
+
+  const handleDuplicateBill = (bill: InvoiceRecord) => {
+    setDraft({
+      invoiceNo: buildInvoiceNumber(state.profile),
+      date: todayISO(),
+      dueDate: bill.dueDate || '',
+      status: 'PENDING',
+      currencyCode: bill.currencyCode,
+      tax1Label: bill.tax1Label,
+      tax1Rate: bill.tax1Rate,
+      tax2Label: bill.tax2Label,
+      tax2Rate: bill.tax2Rate,
+      useDualTax: bill.useDualTax,
+      templateId: bill.templateId || state.profile.defaultTemplate,
+      ref: { ...bill.ref },
+      items: bill.items.map((i, idx) => ({ ...i, id: `dup_${Date.now()}_${idx}` })),
+      roundOff: bill.roundOff,
+      viewingHistoryId: null,
+    });
+    setActiveTab('create');
+    showToast(`Duplicated into next invoice #${buildInvoiceNumber(state.profile)}.`);
+  };
+
+  const handleToggleBillStatus = (billId: string) => {
+    const nextBills = state.bills.map((b) =>
+      b.id === billId
+        ? { ...b, status: (b.status === 'PAID' ? 'PENDING' : 'PAID') as InvoiceRecord['status'] }
+        : b
+    );
+    commitState({ ...state, bills: nextBills });
+  };
+
+  const handleDeleteBill = (billId: string) => {
+    commitState({
+      ...state,
+      bills: state.bills.filter((b) => b.id !== billId),
+    });
+    showToast('Invoice deleted from history.');
+  };
+
+  const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { key: 'create', label: 'Create Bill', icon: <FilePlus2 className="w-3.5 h-3.5" /> },
+    { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
+    {
+      key: 'history',
+      label: 'History',
+      icon: <History className="w-3.5 h-3.5" />,
+      badge: state.bills.length,
+    },
+    {
+      key: 'clients',
+      label: 'Clients',
+      icon: <Users className="w-3.5 h-3.5" />,
+      badge: state.clients.length,
+    },
+    { key: 'profile', label: 'Profile', icon: <Building2 className="w-3.5 h-3.5" /> },
+    { key: 'download', label: 'Android App', icon: <Smartphone className="w-3.5 h-3.5" /> },
+  ];
+
+  const nextBillNo = buildInvoiceNumber(state.profile);
+
+  return (
+    <div className="min-h-screen flex flex-col">
+      {/* Top App Bar */}
+      <header className="no-print sticky top-0 z-30 bg-white border-b border-paper-300">
+        <div className="max-w-[1520px] mx-auto px-4 sm:px-6 min-h-16 py-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-ink-950 text-paper-100 flex items-center justify-center font-mono font-bold text-xs shrink-0">
+              MAS
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-semibold text-ink-950 truncate">
+                  {state.profile.companyName.trim() || 'MAS BillCraft GST'}
+                </h1>
+                {mounted && (
+                  <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-paper-100 text-ink-800 border border-paper-300">
+                    Next: {nextBillNo}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-ink-500 truncate">
+                Matte Paper Ledger &bull; Local Browser Privacy &bull; A4 Vector PDF Export
+              </p>
+            </div>
+          </div>
+
+          {/* Navigation */}
+          <nav className="flex items-center gap-1 bg-paper-100 p-1 rounded-lg border border-paper-300 overflow-x-auto max-w-full">
+            {navItems.map((item) => {
+              const active = activeTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveTab(item.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition ${
+                    active
+                      ? 'bg-ink-900 text-white'
+                      : 'text-ink-600 hover:text-ink-950 hover:bg-paper-200/70'
+                  }`}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold ${
+                        active ? 'bg-ink-700 text-paper-100' : 'bg-paper-200 text-ink-800'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-[1520px] mx-auto px-4 sm:px-6 py-5">
+        {activeTab === 'create' && (
+          <CreateBillView
+            profile={state.profile}
+            draft={draft}
+            clients={state.clients}
+            onChangeDraft={setDraft}
+            onSaveClientFromDraft={handleSaveClientFromDraft}
+            onResetDraft={() => {
+              setDraft(createEmptyDraft(state.profile));
+              showToast('Started a blank invoice.');
+            }}
+            onIssueAndPrint={handleIssueAndPrint}
+            onPrintOnly={() => window.print()}
+          />
+        )}
+
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            bills={state.bills}
+            defaultCurrency={state.profile.defaultCurrency}
+            onCreateNew={() => {
+              setDraft(createEmptyDraft(state.profile));
+              setActiveTab('create');
+            }}
+            onOpenBill={handleOpenBill}
+          />
+        )}
+
+        {activeTab === 'history' && (
+          <HistoryView
+            bills={state.bills}
+            onOpenBill={handleOpenBill}
+            onDuplicateBill={handleDuplicateBill}
+            onToggleStatus={handleToggleBillStatus}
+            onDeleteBill={handleDeleteBill}
+          />
+        )}
+
+        {activeTab === 'clients' && (
+          <ClientsView
+            clients={state.clients}
+            bills={state.bills}
+            defaultCurrency={state.profile.defaultCurrency}
+            onSaveClient={handleSaveClient}
+            onDeleteClient={handleDeleteClient}
+            onBillClient={handleBillClient}
+          />
+        )}
+
+        {activeTab === 'profile' && (
+          <ProfileView
+            profile={state.profile}
+            fullState={state}
+            onSaveProfile={handleSaveProfile}
+            onImportState={handleImportState}
+          />
+        )}
+
+        {activeTab === 'download' && (
+          <DownloadAppView onStartWebBilling={() => setActiveTab('create')} />
+        )}
+      </main>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="no-print fixed bottom-5 right-5 z-50 bg-ink-950 text-paper-100 text-xs font-medium px-4 py-3 rounded-lg shadow-lg border border-ink-800">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

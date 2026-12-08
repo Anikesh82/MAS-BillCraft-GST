@@ -81,6 +81,8 @@ import com.example.data.BusinessProfile
 import com.example.data.DefaultBillingConfig
 import com.example.data.TaxPreset
 import com.example.domain.CurrencyCatalog
+import com.example.domain.InvoiceTemplate
+import com.example.domain.InvoiceTemplatePreferences
 import com.example.domain.LogoImageHelper
 import com.example.domain.MoneyFormatter
 import com.example.domain.ValidationUtils
@@ -137,6 +139,9 @@ fun SettingsScreen(
     var showAddPresetDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showResetGuestConfirm by remember { mutableStateOf(false) }
+    var selectedDefaultTemplate by remember {
+        mutableStateOf(InvoiceTemplatePreferences.getDefaultTemplate(context))
+    }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val decodedLogo = remember(logoBase64) { LogoImageHelper.decodeBase64(logoBase64) }
@@ -374,6 +379,31 @@ fun SettingsScreen(
                             )
                         }
                         Switch(checked = watermarkEnabled, onCheckedChange = { watermarkEnabled = it })
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Default Invoice PDF Template", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = selectedDefaultTemplate.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(InvoiceTemplate.entries) { tmpl ->
+                                FilterChip(
+                                    selected = selectedDefaultTemplate == tmpl,
+                                    onClick = {
+                                        selectedDefaultTemplate = tmpl
+                                        InvoiceTemplatePreferences.setDefaultTemplate(context, tmpl)
+                                        onMessage("Default PDF template: ${tmpl.displayName}")
+                                    },
+                                    label = { Text(tmpl.displayName) },
+                                    modifier = Modifier.testTag("settings_template_${tmpl.id}")
+                                )
+                            }
+                        }
                     }
 
                     OutlinedTextField(

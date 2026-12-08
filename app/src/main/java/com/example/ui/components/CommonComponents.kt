@@ -328,24 +328,17 @@ fun MonthlyRevenueChartCard(
                         val top = size.height - barH
                         val isSelected = idx == safeIndex
 
-                        val brush = if (pt.revenue <= 0.0) {
-                            Brush.verticalGradient(listOf(surfaceVariant, surfaceVariant))
-                        } else if (isSelected) {
-                            Brush.verticalGradient(listOf(primaryColor, secondaryColor))
-                        } else {
-                            Brush.verticalGradient(
-                                listOf(
-                                    primaryColor.copy(alpha = 0.48f),
-                                    primaryColor.copy(alpha = 0.25f)
-                                )
-                            )
+                        val barColor = when {
+                            pt.revenue <= 0.0 -> surfaceVariant
+                            isSelected -> primaryColor
+                            else -> primaryColor.copy(alpha = 0.28f)
                         }
 
                         drawRoundRect(
-                            brush = brush,
+                            color = barColor,
                             topLeft = Offset(left, top),
                             size = Size(barW, barH),
-                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                         )
                     }
                 }

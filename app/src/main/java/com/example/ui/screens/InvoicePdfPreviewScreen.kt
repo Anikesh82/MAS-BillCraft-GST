@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +71,8 @@ import com.example.data.BusinessProfile
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
 import com.example.domain.InvoicePdfGenerator
+import com.example.domain.InvoiceTemplate
+import com.example.domain.InvoiceTemplatePreferences
 import com.example.domain.LogoImageHelper
 import com.example.ui.components.InvoiceStatusBadge
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +96,9 @@ fun InvoicePdfPreviewScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var selectedTemplate by remember {
+        mutableStateOf(InvoiceTemplatePreferences.getDefaultTemplate(context))
+    }
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var renderedPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var isGenerating by remember { mutableStateOf(true) }
@@ -119,7 +127,7 @@ fun InvoicePdfPreviewScreen(
         }
     }
 
-    LaunchedEffect(invoice, profile.logoBase64, profile.watermarkEnabled) {
+    LaunchedEffect(invoice, profile.logoBase64, profile.watermarkEnabled, selectedTemplate) {
         isGenerating = true
         errorText = null
         try {
@@ -129,7 +137,8 @@ fun InvoicePdfPreviewScreen(
                     context = context,
                     invoice = invoice,
                     logoBitmap = logoBmp,
-                    watermarkEnabled = profile.watermarkEnabled
+                    watermarkEnabled = profile.watermarkEnabled,
+                    template = selectedTemplate
                 )
                 val pages = InvoicePdfGenerator.renderPdfPagesToBitmaps(generated)
                 logoBmp?.recycle()
@@ -269,63 +278,88 @@ fun InvoicePdfPreviewScreen(
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(innerPadding),
-            contentAlignment = Alignment.Center
+                .padding(innerPadding)
         ) {
-            when {
-                isGenerating -> {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "Rendering A4 GST Invoice PDF...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(InvoiceTemplate.entries) { tmpl ->
+                        FilterChip(
+                            selected = selectedTemplate == tmpl,
+                            onClick = { selectedTemplate = tmpl },
+                            label = { Text(tmpl.displayName) },
+                            modifier = Modifier.testTag("pdf_template_chip_${tmpl.id}")
                         )
                     }
                 }
-                errorText != null -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        Text(
-                            text = errorText!!,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(16.dp)
-                        )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isGenerating -> {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "Rendering ${selectedTemplate.displayName} PDF...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 720.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        itemsIndexed(renderedPages) { index, bitmap ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .shadow(6.dp, RoundedCornerShape(8.dp))
-                                    .background(Color.White, RoundedCornerShape(8.dp))
-                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            ) {
-                                Image(
-                                    bitmap = bitmap.asImageBitmap(),
-                                    contentDescription = "GST Invoice Page ${index + 1}",
-                                    contentScale = ContentScale.FillWidth,
+                    errorText != null -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
+                            Text(
+                                text = errorText!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 720.dp),
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            itemsIndexed(renderedPages) { index, bitmap ->
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(595f / 842f)
-                                )
+                                        .shadow(4.dp, RoundedCornerShape(6.dp))
+                                        .background(Color.White, RoundedCornerShape(6.dp))
+                                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+                                ) {
+                                    Image(
+                                        bitmap = bitmap.asImageBitmap(),
+                                        contentDescription = "GST Invoice Page ${index + 1}",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(595f / 842f)
+                                    )
+                                }
                             }
                         }
                     }

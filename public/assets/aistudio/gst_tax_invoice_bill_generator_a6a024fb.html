@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GST Tax Invoice &amp; Bill Generator</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      margin: 0;
+    }
+
+    /* Exact Invoice Print Sheet Styling matching Smple.pdf */
+    .invoice-sheet-wrap {
+      width: 100%;
+      overflow-x: auto;
+      padding: 8px 4px 16px;
+    }
+    .invoice-paper {
+      width: 100%;
+      max-width: 794px;
+      min-width: 640px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 24px 26px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+      border-radius: 4px;
+      font-family: 'Calibri', 'Segoe UI', 'Inter', Arial, sans-serif;
+      color: #000000;
+      line-height: 1.32;
+    }
+
+    .inv-frame {
+      border: 1.5px solid #000000;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+    }
+
+    /* Header Block */
+    .inv-header {
+      padding: 8px 12px 14px;
+      border-bottom: 1px solid #000000;
+      position: relative;
+    }
+    .inv-header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .inv-company-block {
+      text-align: center;
+      padding: 2px 16px 4px;
+    }
+    .inv-company-name {
+      font-size: 27px;
+      font-weight: 300;
+      letter-spacing: 1px;
+      color: #333333;
+      text-transform: uppercase;
+      line-height: 1.15;
+      margin: 0 0 4px;
+    }
+    .inv-company-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: #111111;
+      text-transform: uppercase;
+      line-height: 1.4;
+      margin: 0;
+    }
+
+    /* Invoice No Bar */
+    .inv-number-bar {
+      padding: 5px 10px;
+      border-bottom: 1px solid #000000;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+    }
+
+    /* Ref To Block */
+    .inv-ref-block {
+      padding: 6px 10px 10px;
+      border-bottom: 1px solid #000000;
+      font-size: 12.5px;
+      line-height: 1.42;
+      min-height: 92px;
+    }
+    .inv-ref-title {
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .inv-ref-line {
+      margin: 0;
+      word-break: break-word;
+    }
+
+    /* Items + Totals Unified Table */
+    .inv-table-area {
+      position: relative;
+      width: 100%;
+    }
+    .inv-watermark-layer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 90px;
+      bottom: 110px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 1;
+      overflow: hidden;
+    }
+    .inv-watermark-img {
+      max-width: 240px;
+      max-height: 180px;
+      opacity: 0.1;
+      object-fit: contain;
+    }
+    .inv-watermark-text {
+      text-align: center;
+      opacity: 0.085;
+      user-select: none;
+    }
+    .inv-watermark-monogram {
+      font-family: Georgia, 'Times New Roman', serif;
+      font-size: 56px;
+      font-style: italic;
+      font-weight: 700;
+      letter-spacing: 3px;
+      color: #1e293b;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+    .inv-watermark-brand {
+      font-size: 18px;
+      font-weight: 500;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      color: #1e293b;
+    }
+
+    table.inv-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      position: relative;
+      z-index: 2;
+      background: transparent;
+    }
+    table.inv-table th,
+    table.inv-table td {
+      border-right: 1px solid #000000;
+      padding: 5px 7px;
+      font-size: 12.5px;
+      vertical-align: top;
+      background: transparent;
+    }
+    table.inv-table th:last-child,
+    table.inv-table td:last-child {
+      border-right: none;
+    }
+    table.inv-table thead th {
+      border-bottom: 1px solid #000000;
+      font-weight: 700;
+      font-size: 13.5px;
+      text-align: center;
+      padding: 7px 6px;
+    }
+    table.inv-table tbody tr.inv-item-row td {
+      border-bottom: 1px solid #000000;
+      padding: 5px 7px;
+    }
+    table.inv-table tbody tr.inv-spacer-row td {
+      height: 195px;
+      border-bottom: none;
+      padding: 0;
+    }
+    table.inv-table tbody tr.inv-total-row td.inv-blank-left {
+      border-bottom: none;
+    }
+    table.inv-table tbody tr.inv-total-row td.inv-total-label {
+      border-top: 1px solid #000000;
+      border-bottom: 1px solid #000000;
+      text-align: center;
+      vertical-align: middle;
+      height: 58px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    table.inv-table tbody tr.inv-total-row td.inv-total-val {
+      border-top: 1px solid #000000;
+      border-bottom: 1px solid #000000;
+      text-align: right;
+      vertical-align: middle;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    table.inv-table tbody tr.inv-tax-row td.inv-tax-label {
+      border-bottom: 1px solid #000000;
+      text-align: center;
+      vertical-align: middle;
+      color: #1d4ed8;
+      font-size: 12px;
+      padding: 4px 6px;
+    }
+    table.inv-table tbody tr.inv-tax-row td.inv-tax-val {
+      border-bottom: 1px solid #000000;
+      text-align: right;
+      vertical-align: middle;
+      font-size: 12.5px;
+      padding: 4px 7px;
+    }
+    table.inv-table tbody tr.inv-grand-row td {
+      border-top: 1px solid #000000;
+      border-bottom: 1px solid #000000;
+      vertical-align: middle;
+      padding: 6px 7px;
+    }
+    .inv-words-cell {
+      font-size: 12px;
+      line-height: 1.35;
+      text-align: left;
+    }
+    .inv-grand-label {
+      font-size: 12.5px;
+      text-align: center;
+      font-weight: 500;
+    }
+    .inv-grand-val {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    /* Terms & Signature */
+    .inv-terms-box {
+      padding: 6px 10px 8px;
+      border-bottom: 1px solid #000000;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 14px;
+      min-height: 92px;
+    }
+    .inv-terms-list {
+      flex: 1;
+      font-size: 9.8px;
+      line-height: 1.42;
+      color: #111111;
+    }
+    .inv-terms-heading {
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .inv-terms-item {
+      margin: 0;
+    }
+    .inv-sig-block {
+      min-width: 125px;
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: flex-end;
+    }
+    .inv-sig-img {
+      max-width: 115px;
+      max-height: 44px;
+      object-fit: contain;
+      margin-bottom: 4px;
+    }
+    .inv-sig-label {
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    /* Footer */
+    .inv-footer {
+      padding: 6px 10px 8px;
+      text-align: center;
+      font-size: 10px;
+      line-height: 1.45;
+    }
+
+    /* Custom Toast */
+    .toast-enter {
+      animation: toastSlide 0.25s ease-out forwards;
+    }
+    @keyframes toastSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Print Media Query for crisp vector A4 PDF */
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+    @media print {
+      body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-only-container {
+        display: block !important;
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .invoice-sheet-wrap {
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .invoice-paper {
+        max-width: none !important;
+        min-width: 0 !important;
+        width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+      }
+      table.inv-table tbody tr.inv-spacer-row td {
+        height: 230px !important;
+      }
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top App Bar -->
+  <header class="no-print sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
+    <div class="max-w-[1520px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm shrink-0">
+          GST
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 id="headerBrandName" class="text-sm sm:text-base font-semibold text-slate-900 truncate">GST Bill Generator</h1>
+            <span id="headerNextBillBadge" class="hidden items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Next: —
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 truncate">Local-only privacy &bull; Auto bill numbering &bull; 9% CGST + 9% SGST</p>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
+        <button id="navCreateBtn" type="button" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition bg-white text-slate-900 shadow-sm">
+          Create Bill
+        </button>
+        <button id="navHistoryBtn" type="button" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition text-slate-600 hover:text-slate-900 flex items-center gap-1.5">
+          <span>History</span>
+          <span id="historyCountBadge" class="px-1.5 py-0.5 text-[11px] rounded-full bg-slate-200 text-slate-700 font-semibold">0</span>
+        </button>
+        <button id="navProfileBtn" type="button" class="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition text-slate-600 hover:text-slate-900">
+          Business Profile
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 w-full max-w-[1520px] mx-auto px-4 sm:px-6 py-5">
+
+    <!-- VIEW 1: BUSINESS PROFILE SETUP / SETTINGS -->
+    <section id="viewProfile" class="no-print hidden max-w-4xl mx-auto">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="bg-slate-900 text-white px-6 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <span id="profileStepPill" class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-emerald-500/20 text-emerald-300 mb-1.5">
+              Step 1 &bull; One-Time Setup
+            </span>
+            <h2 class="text-xl font-semibold">Business Profile &amp; Bill Settings</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">
+              Enter your company details once. Everything stays privately in this browser—no data is sent to any server.
+            </p>
+          </div>
+          <button id="loadDemoProfileBtn" type="button" class="self-start sm:self-center px-3.5 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-white border border-white/20 transition whitespace-nowrap">
+            Load Sample Layout
+          </button>
+        </div>
+
+        <form id="profileForm" class="p-6 space-y-6">
+          <!-- Identity & Contact -->
+          <div>
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Company Identity (Top Header)</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label for="profCompanyName" class="block text-xs font-medium text-slate-700 mb-1">Company / Business Name *</label>
+                <input id="profCompanyName" type="text" required placeholder="e.g., MAS INTERIORS" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profGstNo" class="block text-xs font-medium text-slate-700 mb-1">GSTIN / GST No. *</label>
+                <input id="profGstNo" type="text" required placeholder="e.g., 07AHZPT1993M1Z2" class="w-full px-3 py-2 text-sm uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div class="md:col-span-2">
+                <label for="profAddress" class="block text-xs font-medium text-slate-700 mb-1">Business Address *</label>
+                <input id="profAddress" type="text" required placeholder="e.g., E-455 Block Name, Street, New Delhi - 110001" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profEmail" class="block text-xs font-medium text-slate-700 mb-1">Header Email *</label>
+                <input id="profEmail" type="email" required placeholder="e.g., billing@yourcompany.com" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profPhone" class="block text-xs font-medium text-slate-700 mb-1">Header Mobile / Phone No.(s) *</label>
+                <input id="profPhone" type="text" required placeholder="e.g., 98XXXXXXXX, 88XXXXXXXX" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Auto Bill Numbering -->
+          <div class="pt-4 border-t border-slate-200">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Automatic Bill Numbering (Never Lose Track)</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+              <div>
+                <label for="profInvPrefix" class="block text-xs font-medium text-slate-700 mb-1">Prefix</label>
+                <input id="profInvPrefix" type="text" placeholder="MAS" class="w-full px-3 py-2 text-sm uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profInvYear" class="block text-xs font-medium text-slate-700 mb-1">Year / Series</label>
+                <input id="profInvYear" type="text" placeholder="2026" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profNextSeq" class="block text-xs font-medium text-slate-700 mb-1">Next Bill Number</label>
+                <input id="profNextSeq" type="number" min="1" step="1" placeholder="1" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profSeqPad" class="block text-xs font-medium text-slate-700 mb-1">Digits Padding</label>
+                <select id="profSeqPad" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                  <option value="3">3 digits (001)</option>
+                  <option value="4" selected>4 digits (0001)</option>
+                  <option value="5">5 digits (00001)</option>
+                </select>
+              </div>
+            </div>
+            <p class="text-xs text-slate-500 mt-2">
+              Preview next auto bill number: <strong id="profInvPreview" class="text-slate-900 font-semibold">MAS-2026-0001</strong>
+            </p>
+          </div>
+
+          <!-- Footer & Branding -->
+          <div class="pt-4 border-t border-slate-200">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">Support Footer, Watermark &amp; Signature</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label for="profSupportPhone" class="block text-xs font-medium text-slate-700 mb-1">Footer Support Phone (optional — defaults to header)</label>
+                <input id="profSupportPhone" type="text" placeholder="Leave blank to use header phone" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profSupportEmail" class="block text-xs font-medium text-slate-700 mb-1">Footer Support Email (optional — defaults to header)</label>
+                <input id="profSupportEmail" type="email" placeholder="Leave blank to use header email" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="profWatermarkUpload" class="block text-xs font-medium text-slate-700 mb-1">Center Watermark Logo (optional PNG/JPG)</label>
+                <div class="flex items-center gap-2">
+                  <input id="profWatermarkUpload" type="file" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />
+                  <button id="clearWatermarkBtn" type="button" class="hidden px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-md border border-rose-200 shrink-0">Remove</button>
+                </div>
+                <p id="watermarkStatus" class="text-[11px] text-slate-500 mt-1">No image uploaded (subtle company monogram watermark will be used).</p>
+              </div>
+              <div>
+                <label for="profSignatureUpload" class="block text-xs font-medium text-slate-700 mb-1">Authorised Signature Image (optional PNG/JPG)</label>
+                <div class="flex items-center gap-2">
+                  <input id="profSignatureUpload" type="file" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200" />
+                  <button id="clearSignatureBtn" type="button" class="hidden px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-md border border-rose-200 shrink-0">Remove</button>
+                </div>
+                <p id="signatureStatus" class="text-[11px] text-slate-500 mt-1">Optional — leaves blank space above "Authorised Signature" for wet stamp/sign.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Terms & Conditions -->
+          <div class="pt-4 border-t border-slate-200">
+            <label for="profTerms" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Terms &amp; Conditions (one per line)</label>
+            <textarea id="profTerms" rows="5" class="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 font-normal"></textarea>
+          </div>
+
+          <!-- Backup & Save Bar -->
+          <div class="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="exportBackupBtn" type="button" class="px-3 py-2 rounded-lg text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition">
+                Export Backup (.json)
+              </button>
+              <label for="importBackupInput" class="px-3 py-2 rounded-lg text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition cursor-pointer">
+                Import Backup
+              </label>
+              <input id="importBackupInput" type="file" accept="application/json,.json" class="hidden" />
+            </div>
+            <button type="submit" class="px-6 py-2.5 rounded-lg text-sm font-semibold bg-slate-900 hover:bg-slate-800 text-white shadow-sm transition">
+              Save Profile &amp; Go to Bill Generator
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- VIEW 2: CREATE BILL (SPLIT WORKSPACE) -->
+    <section id="viewCreate" class="hidden">
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+
+        <!-- Left Column: Bill Entry Controls -->
+        <div class="no-print xl:col-span-5 space-y-4">
+          <!-- Invoice Meta Card -->
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5">
+            <div class="flex items-center justify-between mb-3">
+              <h2 class="text-sm font-semibold text-slate-900">1. Bill Details</h2>
+              <button id="newBlankBillBtn" type="button" class="text-xs font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2">
+                Reset / New Bill
+              </button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="billNumberInput" class="text-xs font-medium text-slate-700">Invoice No. (Auto)</label>
+                  <label class="inline-flex items-center gap-1 text-[11px] text-slate-500 cursor-pointer">
+                    <input id="unlockBillNoCheck" type="checkbox" class="rounded border-slate-300 text-slate-900 focus:ring-slate-900" />
+                    <span>Edit</span>
+                  </label>
+                </div>
+                <input id="billNumberInput" type="text" readonly class="w-full px-3 py-2 text-sm font-semibold bg-slate-50 text-slate-800 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="billDateInput" class="block text-xs font-medium text-slate-700 mb-1">Invoice Date</label>
+                <input id="billDateInput" type="date" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Client / Ref To Card -->
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 class="text-sm font-semibold text-slate-900">2. Reference / Client Address (Ref to)</h2>
+              <div class="flex items-center gap-2">
+                <select id="savedClientsSelect" class="text-xs border border-slate-300 rounded-md px-2 py-1 bg-white text-slate-700 max-w-[155px]">
+                  <option value="">Saved Clients...</option>
+                </select>
+                <button id="saveClientBtn" type="button" class="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+                  + Save Client
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              <div>
+                <label for="refAccountName" class="block text-xs font-medium text-slate-700 mb-1">Account Name *</label>
+                <input id="refAccountName" type="text" placeholder="e.g., Chopra Constructions" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label for="refRegAddress" class="block text-xs font-medium text-slate-700 mb-1">Registered Address</label>
+                <input id="refRegAddress" type="text" placeholder="e.g., B - 4/6 Sir Ganga Ram Road, New Delhi - 110060" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label for="refPan" class="block text-xs font-medium text-slate-700 mb-1">PAN (optional)</label>
+                  <input id="refPan" type="text" placeholder="e.g., AAMFC2462J" class="w-full px-3 py-2 text-sm uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+                </div>
+                <div>
+                  <label for="refGst" class="block text-xs font-medium text-slate-700 mb-1">Client GST No. (optional)</label>
+                  <input id="refGst" type="text" placeholder="e.g., 07AAMFC2462J1ZB" class="w-full px-3 py-2 text-sm uppercase border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label for="refShipAddress" class="text-xs font-medium text-slate-700">Shipping Address (optional)</label>
+                  <button id="copyRegToShipBtn" type="button" class="text-[11px] font-medium text-blue-600 hover:underline">
+                    Same as Registered
+                  </button>
+                </div>
+                <input id="refShipAddress" type="text" placeholder="e.g., High Commission of Canada, Chanakyapuri, New Delhi" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Items Card -->
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5">
+            <div class="flex items-center justify-between mb-3">
+              <div>
+                <h2 class="text-sm font-semibold text-slate-900">3. Items &amp; Amounts</h2>
+                <p class="text-[11px] text-slate-500">Enter Qty &amp; Unit Price (auto-calculates) or type Amount directly.</p>
+              </div>
+              <button id="addItemBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition">
+                + Add Item
+              </button>
+            </div>
+
+            <div id="itemsListContainer" class="space-y-2.5"></div>
+
+            <!-- Live Tax Summary -->
+            <div class="mt-4 pt-4 border-t border-slate-200 space-y-2 text-xs sm:text-sm">
+              <div class="flex justify-between text-slate-600">
+                <span>Subtotal</span>
+                <span id="formSubtotal" class="font-medium text-slate-900">₹ 0.00</span>
+              </div>
+              <div class="flex justify-between text-blue-700">
+                <span>CGST @ 9%</span>
+                <span id="formCgst" class="font-medium">₹ 0.00</span>
+              </div>
+              <div class="flex justify-between text-blue-700">
+                <span>SGST @ 9%</span>
+                <span id="formSgst" class="font-medium">₹ 0.00</span>
+              </div>
+              <div class="flex items-center justify-between pt-1">
+                <label class="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                  <input id="roundOffCheck" type="checkbox" class="rounded border-slate-300 text-slate-900 focus:ring-slate-900" />
+                  <span>Round grand total to nearest ₹</span>
+                </label>
+                <span id="formRoundOff" class="text-xs text-slate-500"></span>
+              </div>
+              <div class="flex justify-between items-center pt-2 border-t border-slate-200 text-base font-bold text-slate-900">
+                <span>Grand Total (Incl. 18% GST)</span>
+                <span id="formGrandTotal">₹ 0.00</span>
+              </div>
+              <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-200">
+                <span class="block text-[11px] uppercase tracking-wide text-slate-500 font-semibold">Amount in Words</span>
+                <span id="formAmountWords" class="text-xs font-medium text-slate-800">Zero Only</span>
+              </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button id="issueAndPrintBtn" type="button" class="w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition flex items-center justify-center gap-2">
+                <span>Issue Bill &amp; Save PDF</span>
+              </button>
+              <button id="printOnlyBtn" type="button" class="w-full px-4 py-2.5 rounded-xl text-sm font-medium bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 transition">
+                Print Preview Only
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-2 text-center">
+              <strong>Issue Bill &amp; Save PDF</strong> logs this invoice in History, advances the next bill number automatically, and opens Print / Save as PDF.
+            </p>
+          </div>
+        </div>
+
+        <!-- Right Column: Exact Live A4 Bill Preview -->
+        <div class="xl:col-span-7 print-only-container">
+          <div class="no-print flex items-center justify-between mb-2 px-1">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Live A4 Invoice Preview</span>
+            <span id="previewModeTag" class="text-xs text-slate-500">Exact GST Format</span>
+          </div>
+
+          <div class="invoice-sheet-wrap">
+            <div class="invoice-paper" id="invoicePaper">
+              <div class="inv-frame">
+                <!-- Row 1: Header -->
+                <div class="inv-header">
+                  <div class="inv-header-top">
+                    <div>GST NO. <span id="prevGstNo">—</span></div>
+                    <div>DATE: <span id="prevDate">—</span></div>
+                  </div>
+                  <div class="inv-company-block">
+                    <div class="inv-company-name" id="prevCompanyName">YOUR COMPANY NAME</div>
+                    <p class="inv-company-sub" id="prevCompanyAddress">REGISTERED BUSINESS ADDRESS</p>
+                    <p class="inv-company-sub">
+                      EMAIL- <span id="prevCompanyEmail">—</span> | MOB. No. <span id="prevCompanyPhone">—</span>
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Row 2: Invoice No -->
+                <div class="inv-number-bar">
+                  INVOICE: <span id="prevInvoiceNo">—</span>
+                </div>
+
+                <!-- Row 3: Ref To -->
+                <div class="inv-ref-block">
+                  <div class="inv-ref-title">Ref to:</div>
+                  <p class="inv-ref-line" id="prevRefAccountLine">Account Name &ndash; <span id="prevRefAccount"></span></p>
+                  <p class="inv-ref-line" id="prevRefAddressLine">Registered Address &ndash; <span id="prevRefAddress"></span></p>
+                  <p class="inv-ref-line" id="prevRefTaxLine"></p>
+                  <p class="inv-ref-line" id="prevRefShipLine"></p>
+                </div>
+
+                <!-- Row 4-6: Unified Items & Totals Table -->
+                <div class="inv-table-area">
+                  <div class="inv-watermark-layer" id="prevWatermarkLayer"></div>
+
+                  <table class="inv-table">
+                    <colgroup>
+                      <col style="width: 7%;" />
+                      <col style="width: 45%;" />
+                      <col style="width: 14%;" />
+                      <col style="width: 16%;" />
+                      <col style="width: 18%;" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>S.No</th>
+                        <th>Description</th>
+                        <th>Qty</th>
+                        <th>Unit Price</th>
+                        <th>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody id="prevItemsTbody">
+                      <!-- Rendered dynamically -->
+                    </tbody>
+                  </table>
+                </div>
+
+                <!-- Row 7: Terms & Authorised Signature -->
+                <div class="inv-terms-box">
+                  <div class="inv-terms-list">
+                    <div class="inv-terms-heading">Terms &amp; Conditions:</div>
+                    <div id="prevTermsContainer"></div>
+                  </div>
+                  <div class="inv-sig-block">
+                    <img id="prevSigImg" class="inv-sig-img hidden" alt="Authorised Signature" />
+                    <div class="inv-sig-label">Authorised Signature</div>
+                  </div>
+                </div>
+
+                <!-- Row 8: Footer -->
+                <div class="inv-footer">
+                  <div>Thank you for your business with <span id="prevFooterCompany">Your Company</span></div>
+                  <div>
+                    FOR SUPPORT CONTACT | PHONE: <span id="prevFooterPhone">—</span> | E-MAIL: <span id="prevFooterEmail">—</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- VIEW 3: BILL HISTORY -->
+    <section id="viewHistory" class="no-print hidden max-w-6xl mx-auto space-y-4">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">Issued Bill History</h2>
+          <p class="text-xs text-slate-500">Every issued bill is logged here with its sequential number so you never lose track.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="historySearchInput" type="text" placeholder="Search bill #, client, or item..." class="px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 w-full sm:w-64" />
+          <button id="exportCsvBtn" type="button" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 transition">
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
+                <th class="py-3 px-4 font-semibold">Invoice No.</th>
+                <th class="py-3 px-4 font-semibold">Date</th>
+                <th class="py-3 px-4 font-semibold">Client (Ref to)</th>
+                <th class="py-3 px-4 font-semibold text-right">Subtotal</th>
+                <th class="py-3 px-4 font-semibold text-right">GST (18%)</th>
+                <th class="py-3 px-4 font-semibold text-right">Grand Total</th>
+                <th class="py-3 px-4 font-semibold text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="historyTbody" class="divide-y divide-slate-200 text-sm"></tbody>
+          </table>
+        </div>
+        <div id="historyEmptyState" class="hidden py-12 px-6 text-center">
+          <p class="text-sm font-medium text-slate-700">No bills issued yet</p>
+          <p class="text-xs text-slate-500 mt-1">Create your first bill and click <strong>Issue Bill &amp; Save PDF</strong> to log it here.</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- In-Page Confirmation Modal -->
+  <div id="confirmModal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
+    <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-slate-200">
+      <h3 id="confirmModalTitle" class="text-base font-semibold text-slate-900">Confirm Action</h3>
+      <p id="confirmModalMessage" class="text-sm text-slate-600 mt-1.5"></p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="confirmCancelBtn" type="button" class="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button id="confirmOkBtn" type="button" class="px-3.5 py-2 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="no-print fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'gst_bill_platform_v1';
+
+      const DEFAULT_TERMS = [
+        'All goods and services are non-returnable and non-refundable.',
+        'Payment must be made within 15 days from the invoice date; delay will attract interest @20% per annum until realization.',
+        'Ownership of materials remains with the company until full payment is received.',
+        'Any change or additional work beyond the agreed scope will be charged separately.',
+        'All disputes are subject to the exclusive jurisdiction of courts at Delhi.'
+      ];
+
+      const SAMPLE_PROFILE = {
+        setupComplete: true,
+        companyName: 'MAS INTERIORS',
+        gstNo: '07AHZPT1993M1Z2',
+        address: 'E-455 SAMPLE ROAD, NEW DELHI - 110001',
+        email: 'billing@sampleinteriors.com',
+        phone: '98XXXXXXXX, 88XXXXXXXX',
+        supportPhone: '98XXXXXXXX',
+        supportEmail: 'support@sampleinteriors.com',
+        invPrefix: 'MAS',
+        invYear: String(new Date().getFullYear()),
+        nextSeq: 10,
+        seqPad: 4,
+        watermarkDataUrl: '',
+        signatureDataUrl: '',
+        terms: DEFAULT_TERMS.slice()
+      };
+
+      const todayISO = () => {
+        const d = new Date();
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${yyyy}-${mm}-${dd}`;
+      };
+
+      const formatDateDMY = (iso) => {
+        if (!iso) return '—';
+        const parts = iso.split('-');
+        if (parts.length !== 3) return iso;
+        return `${parts[2]}-${parts[1]}-${parts[0]}`;
+      };
+
+      const formatINR = (num, decimals = 2) => {
+        const n = Number(num);
+        if (!Number.isFinite(n)) return decimals > 0 ? '0.00' : '0';
+        return n.toLocaleString('en-IN', {
+          minimumFractionDigits: decimals,
+          maximumFractionDigits: decimals
+        });
+      };
+
+      const formatAmountCompact = (num) => {
+        const n = Number(num);
+        if (!Number.isFinite(n)) return '0';
+        const isWhole = Math.abs(n - Math.round(n)) < 0.0001;
+        return isWhole ? String(Math.round(n)) : n.toFixed(2);
+      };
+
+      // Indian English Number-to-Words (Crores, Lakhs, Thousands, Hundreds, Only)
+      function numberToIndianWords(amount) {
+        const num = Number(amount);
+        if (!Number.isFinite(num) || num < 0) return 'Zero Only';
+        const rounded = Math.round(num * 100) / 100;
+        const whole = Math.floor(rounded);
+        const paise = Math.round((rounded - whole) * 100);
+
+        const ones = [
+          '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+          'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen',
+          'Seventeen', 'Eighteen', 'Nineteen'
+        ];
+        const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+        const twoDigits = (n) => {
+          if (n === 0) return '';
+          if (n < 20) return ones[n];
+          const t = Math.floor(n / 10);
+          const o = n % 10;
+          return o > 0 ? `${tens[t]}-${ones[o]}` : tens[t];
+        };
+
+        const threeDigits = (n) => {
+          const h = Math.floor(n / 100);
+          const r = n % 100;
+          const parts = [];
+          if (h > 0) parts.push(`${ones[h]} Hundred`);
+          if (r > 0) parts.push(twoDigits(r));
+          return parts.join(' ');
+        };
+
+        const convertWhole = (n) => {
+          if (n === 0) return 'Zero';
+          const parts = [];
+          const crore = Math.floor(n / 10000000);
+          n %= 10000000;
+          const lakh = Math.floor(n / 100000);
+          n %= 100000;
+          const thousand = Math.floor(n / 1000);
+          n %= 1000;
+          const rest = n;
+
+          if (crore > 0) parts.push(`${convertWhole(crore)} Crore`);
+          if (lakh > 0) parts.push(`${twoDigits(lakh)} Lakh`);
+          if (thousand > 0) parts.push(`${twoDigits(thousand)} Thousand`);
+          if (rest > 0) parts.push(threeDigits(rest));
+          return parts.join(' ');
+        };
+
+        let result = convertWhole(whole);
+        if (paise > 0) {
+          result += ` and ${twoDigits(paise)} Paise`;
+        }
+        return `${result} Only`;
+      }
+
+      function buildInvoiceNumber(profile) {
+        const prefix = (profile.invPrefix || 'INV').trim().toUpperCase();
+        const year = (profile.invYear || String(new Date().getFullYear())).trim();
+        const pad = Number(profile.seqPad) || 4;
+        const seq = Math.max(1, parseInt(profile.nextSeq, 10) || 1);
+        const padded = String(seq).padStart(pad, '0');
+        return year ? `${prefix}-${year}-${padded}` : `${prefix}-${padded}`;
+      }
+
+      function makeEmptyBill(profile) {
+        return {
+          invoiceNo: buildInvoiceNumber(profile),
+          date: todayISO(),
+          ref: {
+            accountName: '',
+            registeredAddress: '',
+            pan: '',
+            gstNo: '',
+            shippingAddress: ''
+          },
+          items: [
+            { id: 'item_' + Date.now(), description: '', qty: '1', unitPrice: '', amount: '', manualAmount: false }
+          ],
+          roundOff: false,
+          viewingHistoryId: null
+        };
+      }
+
+      // Application State
+      let state = {
+        activeView: 'profile', // 'profile' | 'create' | 'history'
+        profile: {
+          setupComplete: false,
+          companyName: '',
+          gstNo: '',
+          address: '',
+          email: '',
+          phone: '',
+          supportPhone: '',
+          supportEmail: '',
+          invPrefix: 'INV',
+          invYear: String(new Date().getFullYear()),
+          nextSeq: 1,
+          seqPad: 4,
+          watermarkDataUrl: '',
+          signatureDataUrl: '',
+          terms: DEFAULT_TERMS.slice()
+        },
+        clients: [],
+        bills: [],
+        currentBill: null
+      };
+
+      // Safe localStorage persistence
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.profile) {
+              state.profile = Object.assign({}, state.profile, parsed.profile);
+              if (!Array.isArray(state.profile.terms) || state.profile.terms.length === 0) {
+                state.profile.terms = DEFAULT_TERMS.slice();
+              }
+            }
+            if (Array.isArray(parsed.clients)) state.clients = parsed.clients;
+            if (Array.isArray(parsed.bills)) state.bills = parsed.bills;
+          }
+        } catch (err) {
+          // Storage unavailable in sandboxed iframe; continue in memory
+        }
+        state.currentBill = makeEmptyBill(state.profile);
+        state.activeView = state.profile.setupComplete ? 'create' : 'profile';
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            profile: state.profile,
+            clients: state.clients,
+            bills: state.bills
+          }));
+        } catch (err) {
+          // Ignore storage quota / sandbox restrictions
+        }
+      }
+
+      // Toast helper
+      function showToast(message, type = 'success') {
+        const container = document.getElementById('toastContainer');
+        const el = document.createElement('div');
+        const colors = type === 'error'
+          ? 'bg-rose-600 text-white'
+          : type === 'info'
+            ? 'bg-slate-800 text-white'
+            : 'bg-emerald-600 text-white';
+        el.className = `toast-enter pointer-events-auto px-4 py-2.5 rounded-lg shadow-lg text-xs sm:text-sm font-medium ${colors}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.25s';
+          setTimeout(() => el.remove(), 260);
+        }, 2800);
+      }
+
+      // Modal helper
+      let pendingConfirmCallback = null;
+      function openConfirmModal(title, message, onConfirm) {
+        document.getElementById('confirmModalTitle').textContent = title;
+        document.getElementById('confirmModalMessage').textContent = message;
+        pendingConfirmCallback = onConfirm;
+        const modal = document.getElementById('confirmModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+      function closeConfirmModal() {
+        pendingConfirmCallback = null;
+        const modal = document.getElementById('confirmModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      // Calculations
+      function calculateTotals(bill) {
+        let subtotal = 0;
+        for (const item of bill.items) {
+          const val = parseFloat(item.amount);
+          if (Number.isFinite(val) && val > 0) {
+            subtotal += val;
+          }
+        }
+        subtotal = Math.round(subtotal * 100) / 100;
+        const cgst = Math.round(subtotal * 0.09 * 100) / 100;
+        const sgst = Math.round(subtotal * 0.09 * 100) / 100;
+        const rawGrand = Math.round((subtotal + cgst + sgst) * 100) / 100;
+        const grandTotal = bill.roundOff ? Math.round(rawGrand) : rawGrand;
+        const roundDiff = Math.round((grandTotal - rawGrand) * 100) / 100;
+        return {
+          subtotal,
+          cgst,
+          sgst,
+          rawGrand,
+          grandTotal,
+          roundDiff,
+          words: numberToIndianWords(grandTotal)
+        };
+      }
+
+      // View Switching
+      function setActiveView(viewName) {
+        if (viewName === 'create' && !state.profile.setupComplete) {
+          showToast('Complete your Business Profile first (or click Load Sample Layout).', 'info');
+          viewName = 'profile';
+        }
+        state.activeView = viewName;
+
+        document.getElementById('viewProfile').classList.toggle('hidden', viewName !== 'profile');
+        document.getElementById('viewCreate').classList.toggle('hidden', viewName !== 'create');
+        document.getElementById('viewHistory').classList.toggle('hidden', viewName !== 'history');
+
+        const tabs = [
+          { id: 'navCreateBtn', key: 'create' },
+          { id: 'navHistoryBtn', key: 'history' },
+          { id: 'navProfileBtn', key: 'profile' }
+        ];
+        tabs.forEach((t) => {
+          const btn = document.getElementById(t.id);
+          if (t.key === viewName) {
+            btn.classList.add('bg-white', 'text-slate-900', 'shadow-sm');
+            btn.classList.remove('text-slate-600');
+          } else {
+            btn.classList.remove('bg-white', 'text-slate-900', 'shadow-sm');
+            btn.classList.add('text-slate-600');
+          }
+        });
+
+        if (viewName === 'profile') populateProfileForm();
+        if (viewName === 'create') {
+          populateBillForm();
+          renderPreview();
+        }
+        if (viewName === 'history') renderHistoryTable();
+        updateHeaderBadges();
+      }
+
+      function updateHeaderBadges() {
+        const brandEl = document.getElementById('headerBrandName');
+        const nextBadge = document.getElementById('headerNextBillBadge');
+        const countBadge = document.getElementById('historyCountBadge');
+
+        brandEl.textContent = state.profile.companyName
+          ? state.profile.companyName
+          : 'GST Bill Generator';
+
+        if (state.profile.setupComplete) {
+          nextBadge.textContent = `Next: ${buildInvoiceNumber(state.profile)}`;
+          nextBadge.classList.remove('hidden');
+          nextBadge.classList.add('sm:inline-flex');
+        } else {
+          nextBadge.classList.add('hidden');
+          nextBadge.classList.remove('sm:inline-flex');
+        }
+        countBadge.textContent = String(state.bills.length);
+      }
+
+      // Profile Form
+      function updateProfileInvoicePreview() {
+        const mockProfile = {
+          invPrefix: document.getElementById('profInvPrefix').value || 'INV',
+          invYear: document.getElementById('profInvYear').value || '',
+          nextSeq: document.getElementById('profNextSeq').value || 1,
+          seqPad: document.getElementById('profSeqPad').value || 4
+        };
+        document.getElementById('profInvPreview').textContent = buildInvoiceNumber(mockProfile);
+      }
+
+      function populateProfileForm() {
+        const p = state.profile;
+        document.getElementById('profileStepPill').textContent = p.setupComplete
+          ? 'Business Profile & Settings'
+          : 'Step 1 • One-Time Setup';
+        document.getElementById('profCompanyName').value = p.companyName || '';
+        document.getElementById('profGstNo').value = p.gstNo || '';
+        document.getElementById('profAddress').value = p.address || '';
+        document.getElementById('profEmail').value = p.email || '';
+        document.getElementById('profPhone').value = p.phone || '';
+        document.getElementById('profSupportPhone').value = p.supportPhone || '';
+        document.getElementById('profSupportEmail').value = p.supportEmail || '';
+        document.getElementById('profInvPrefix').value = p.invPrefix || 'INV';
+        document.getElementById('profInvYear').value = p.invYear || String(new Date().getFullYear());
+        document.getElementById('profNextSeq').value = p.nextSeq || 1;
+        document.getElementById('profSeqPad').value = String(p.seqPad || 4);
+        document.getElementById('profTerms').value = (p.terms || DEFAULT_TERMS).join('\n');
+
+        const wmClear = document.getElementById('clearWatermarkBtn');
+        const wmStat = document.getElementById('watermarkStatus');
+        if (p.watermarkDataUrl) {
+          wmClear.classList.remove('hidden');
+          wmStat.textContent = 'Custom watermark image loaded.';
+        } else {
+          wmClear.classList.add('hidden');
+          wmStat.textContent = 'No image uploaded (subtle company monogram watermark will be used).';
+        }
+
+        const sigClear = document.getElementById('clearSignatureBtn');
+        const sigStat = document.getElementById('signatureStatus');
+        if (p.signatureDataUrl) {
+          sigClear.classList.remove('hidden');
+          sigStat.textContent = 'Signature image loaded.';
+        } else {
+          sigClear.classList.add('hidden');
+          sigStat.textContent = 'Optional — leaves blank space above "Authorised Signature" for wet stamp/sign.';
+        }
+
+        updateProfileInvoicePreview();
+      }
+
+      function handleImageUpload(fileInput, targetKey, statusElId, clearBtnId, label) {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.profile[targetKey] = String(reader.result || '');
+          document.getElementById(clearBtnId).classList.remove('hidden');
+          document.getElementById(statusElId).textContent = `${label} loaded (${file.name}).`;
+          saveState();
+          renderPreview();
+        };
+        reader.readAsDataURL(file);
+      }
+
+      // Bill Form Population & Item Rows
+      function renderSavedClientsDropdown() {
+        const select = document.getElementById('savedClientsSelect');
+        select.innerHTML = '<option value="">Saved Clients...</option>';
+        state.clients.forEach((c, idx) => {
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = c.accountName;
+          select.appendChild(opt);
+        });
+      }
+
+      function populateBillForm() {
+        const b = state.currentBill;
+        document.getElementById('billNumberInput').value = b.invoiceNo;
+        document.getElementById('billDateInput').value = b.date;
+        document.getElementById('refAccountName').value = b.ref.accountName;
+        document.getElementById('refRegAddress').value = b.ref.registeredAddress;
+        document.getElementById('refPan').value = b.ref.pan;
+        document.getElementById('refGst').value = b.ref.gstNo;
+        document.getElementById('refShipAddress').value = b.ref.shippingAddress;
+        document.getElementById('roundOffCheck').checked = Boolean(b.roundOff);
+
+        const unlock = document.getElementById('unlockBillNoCheck');
+        const billNoEl = document.getElementById('billNumberInput');
+        billNoEl.readOnly = !unlock.checked;
+        billNoEl.classList.toggle('bg-slate-50', !unlock.checked);
+
+        renderSavedClientsDropdown();
+        renderItemsEditor();
+        updateFormSummary();
+      }
+
+      function renderItemsEditor() {
+        const container = document.getElementById('itemsListContainer');
+        container.innerHTML = '';
+
+        state.currentBill.items.forEach((item, index) => {
+          const row = document.createElement('div');
+          row.className = 'p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-2';
+          row.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-600">Item #${index + 1}</span>
+              ${state.currentBill.items.length > 1
+                ? `<button type="button" data-remove-idx="${index}" class="text-xs text-rose-600 hover:text-rose-700 font-medium">Remove</button>`
+                : ''}
+            </div>
+            <div>
+              <input type="text" data-field="description" data-idx="${index}" placeholder="Description (e.g., Table, Frame, Electrical Work)" class="w-full px-2.5 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900" />
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] text-slate-500 mb-0.5">Qty</label>
+                <input type="number" step="any" min="0" data-field="qty" data-idx="${index}" placeholder="1" class="w-full px-2.5 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-500 mb-0.5">Unit Price (₹)</label>
+                <input type="number" step="any" min="0" data-field="unitPrice" data-idx="${index}" placeholder="0" class="w-full px-2.5 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+              <div>
+                <label class="block text-[11px] text-slate-500 mb-0.5">Amount (₹)</label>
+                <input type="number" step="any" min="0" data-field="amount" data-idx="${index}" placeholder="0" class="w-full px-2.5 py-1.5 text-sm font-semibold bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900" />
+              </div>
+            </div>
+          `;
+          row.querySelector('[data-field="description"]').value = item.description;
+          row.querySelector('[data-field="qty"]').value = item.qty;
+          row.querySelector('[data-field="unitPrice"]').value = item.unitPrice;
+          row.querySelector('[data-field="amount"]').value = item.amount;
+          container.appendChild(row);
+        });
+      }
+
+      function updateFormSummary() {
+        const totals = calculateTotals(state.currentBill);
+        document.getElementById('formSubtotal').textContent = `₹ ${formatINR(totals.subtotal)}`;
+        document.getElementById('formCgst').textContent = `₹ ${formatINR(totals.cgst)}`;
+        document.getElementById('formSgst').textContent = `₹ ${formatINR(totals.sgst)}`;
+        document.getElementById('formGrandTotal').textContent = `₹ ${formatINR(totals.grandTotal)}`;
+        document.getElementById('formAmountWords').textContent = totals.words;
+        document.getElementById('formRoundOff').textContent = state.currentBill.roundOff && totals.roundDiff !== 0
+          ? `(${totals.roundDiff > 0 ? '+' : ''}${totals.roundDiff.toFixed(2)})`
+          : '';
+      }
+
+      // Live A4 Invoice Preview Renderer (exact Smple.pdf structure)
+      function renderPreview() {
+        const p = state.profile;
+        const b = state.currentBill;
+        const totals = calculateTotals(b);
+
+        // Header
+        document.getElementById('prevGstNo').textContent = p.gstNo || '—';
+        document.getElementById('prevDate').textContent = formatDateDMY(b.date);
+        document.getElementById('prevCompanyName').textContent = p.companyName || 'YOUR COMPANY NAME';
+        document.getElementById('prevCompanyAddress').textContent = p.address || 'REGISTERED BUSINESS ADDRESS';
+        document.getElementById('prevCompanyEmail').textContent = p.email || '—';
+        document.getElementById('prevCompanyPhone').textContent = p.phone || '—';
+
+        // Invoice No
+        document.getElementById('prevInvoiceNo').textContent = b.invoiceNo || '—';
+
+        // Ref To
+        document.getElementById('prevRefAccount').textContent = b.ref.accountName || '';
+        document.getElementById('prevRefAddress').textContent = b.ref.registeredAddress || '';
+
+        const taxLine = document.getElementById('prevRefTaxLine');
+        taxLine.innerHTML = '';
+        if (b.ref.pan || b.ref.gstNo) {
+          const frag = document.createDocumentFragment();
+          if (b.ref.pan) {
+            frag.appendChild(document.createTextNode('PAN - '));
+            const bPan = document.createElement('strong');
+            bPan.textContent = b.ref.pan.toUpperCase();
+            frag.appendChild(bPan);
+          }
+          if (b.ref.pan && b.ref.gstNo) {
+            frag.appendChild(document.createTextNode(', '));
+          }
+          if (b.ref.gstNo) {
+            frag.appendChild(document.createTextNode('G.S.T. NO. \u2013 '));
+            const bGst = document.createElement('strong');
+            bGst.textContent = b.ref.gstNo.toUpperCase();
+            frag.appendChild(bGst);
+          }
+          taxLine.appendChild(frag);
+          taxLine.classList.remove('hidden');
+        } else {
+          taxLine.classList.add('hidden');
+        }
+
+        const shipLine = document.getElementById('prevRefShipLine');
+        if (b.ref.shippingAddress) {
+          shipLine.textContent = `Shipping Address: ${b.ref.shippingAddress}`;
+          shipLine.classList.remove('hidden');
+        } else {
+          shipLine.textContent = '';
+          shipLine.classList.add('hidden');
+        }
+
+        // Watermark
+        const wmLayer = document.getElementById('prevWatermarkLayer');
+        wmLayer.innerHTML = '';
+        if (p.watermarkDataUrl) {
+          const img = document.createElement('img');
+          img.src = p.watermarkDataUrl;
+          img.alt = 'Watermark';
+          img.className = 'inv-watermark-img';
+          wmLayer.appendChild(img);
+        } else if (p.companyName) {
+          const words = p.companyName.trim().split(/\s+/);
+          const initials = words.length > 1
+            ? (words[0][0] + words[1][0]).toUpperCase()
+            : p.companyName.slice(0, 3).toUpperCase();
+          const wrap = document.createElement('div');
+          wrap.className = 'inv-watermark-text';
+          const mono = document.createElement('div');
+          mono.className = 'inv-watermark-monogram';
+          mono.textContent = initials;
+          const brand = document.createElement('div');
+          brand.className = 'inv-watermark-brand';
+          brand.textContent = p.companyName;
+          wrap.appendChild(mono);
+          wrap.appendChild(brand);
+          wmLayer.appendChild(wrap);
+        }
+
+        // Items + Totals Rows inside the unified 5-column table
+        const tbody = document.getElementById('prevItemsTbody');
+        tbody.innerHTML = '';
+
+        const validItems = b.items.filter(
+          (it) => it.description.trim() !== '' || it.amount !== '' || it.unitPrice !== ''
+        );
+        const displayItems = validItems.length > 0
+          ? validItems
+          : [{ description: '', qty: '', unitPrice: '', amount: '' }];
+
+        displayItems.forEach((it, idx) => {
+          const tr = document.createElement('tr');
+          tr.className = 'inv-item-row';
+
+          const tdSno = document.createElement('td');
+          tdSno.style.textAlign = 'center';
+          tdSno.textContent = validItems.length > 0 ? String(idx + 1) : '';
+
+          const tdDesc = document.createElement('td');
+          tdDesc.textContent = it.description || '';
+
+          const tdQty = document.createElement('td');
+          tdQty.style.textAlign = 'center';
+          tdQty.textContent = it.qty !== '' ? String(it.qty) : '';
+
+          const tdRate = document.createElement('td');
+          tdRate.style.textAlign = 'right';
+          tdRate.textContent = it.unitPrice !== '' ? formatAmountCompact(it.unitPrice) : '';
+
+          const tdAmt = document.createElement('td');
+          tdAmt.style.textAlign = 'right';
+          tdAmt.textContent = it.amount !== '' ? formatAmountCompact(it.amount) : '';
+
+          tr.append(tdSno, tdDesc, tdQty, tdRate, tdAmt);
+          tbody.appendChild(tr);
+        });
+
+        // Dynamic spacer height so the A4 table stays balanced regardless of row count
+        const spacerHeight = Math.max(85, 225 - displayItems.length * 26);
+        const trSpacer = document.createElement('tr');
+        trSpacer.className = 'inv-spacer-row';
+        for (let i = 0; i < 5; i++) {
+          const td = document.createElement('td');
+          td.style.height = `${spacerHeight}px`;
+          trSpacer.appendChild(td);
+        }
+        tbody.appendChild(trSpacer);
+
+        // Subtotal Row
+        const trTotal = document.createElement('tr');
+        trTotal.className = 'inv-total-row';
+        trTotal.innerHTML = `
+          <td class="inv-blank-left"></td>
+          <td class="inv-blank-left"></td>
+          <td colspan="2" class="inv-total-label">Total</td>
+          <td class="inv-total-val">${formatAmountCompact(totals.subtotal)}</td>
+        `;
+        tbody.appendChild(trTotal);
+
+        // CGST 9% Row
+        const trCgst = document.createElement('tr');
+        trCgst.className = 'inv-tax-row';
+        trCgst.innerHTML = `
+          <td class="inv-blank-left"></td>
+          <td class="inv-blank-left"></td>
+          <td colspan="2" class="inv-tax-label">CGST@9%</td>
+          <td class="inv-tax-val">${formatAmountCompact(totals.cgst)}</td>
+        `;
+        tbody.appendChild(trCgst);
+
+        // SGST 9% Row
+        const trSgst = document.createElement('tr');
+        trSgst.className = 'inv-tax-row';
+        trSgst.innerHTML = `
+          <td class="inv-blank-left"></td>
+          <td class="inv-blank-left"></td>
+          <td colspan="2" class="inv-tax-label">SGST@9%</td>
+          <td class="inv-tax-val">${formatAmountCompact(totals.sgst)}</td>
+        `;
+        tbody.appendChild(trSgst);
+
+        // Grand Total & Amount in Words Row
+        const trGrand = document.createElement('tr');
+        trGrand.className = 'inv-grand-row';
+        const tdG1 = document.createElement('td');
+        const tdG2 = document.createElement('td');
+        tdG2.className = 'inv-words-cell';
+        tdG2.textContent = `Amount in Words: ${totals.words}`;
+        const tdG3 = document.createElement('td');
+        tdG3.colSpan = 2;
+        tdG3.className = 'inv-grand-label';
+        tdG3.textContent = 'Total Amount Inclusive of Tax';
+        const tdG4 = document.createElement('td');
+        tdG4.innerHTML = `<div class="inv-grand-val"><span>₹</span><span>${formatINR(totals.grandTotal, 2)}</span></div>`;
+        trGrand.append(tdG1, tdG2, tdG3, tdG4);
+        tbody.appendChild(trGrand);
+
+        // Terms & Conditions
+        const termsContainer = document.getElementById('prevTermsContainer');
+        termsContainer.innerHTML = '';
+        const terms = (p.terms && p.terms.length ? p.terms : DEFAULT_TERMS);
+        terms.forEach((line, i) => {
+          const pEl = document.createElement('p');
+          pEl.className = 'inv-terms-item';
+          pEl.textContent = `${i + 1}. ${line}`;
+          termsContainer.appendChild(pEl);
+        });
+
+        // Signature Image
+        const sigImg = document.getElementById('prevSigImg');
+        if (p.signatureDataUrl) {
+          sigImg.src = p.signatureDataUrl;
+          sigImg.classList.remove('hidden');
+        } else {
+          sigImg.classList.add('hidden');
+        }
+
+        // Footer
+        document.getElementById('prevFooterCompany').textContent = p.companyName || 'Your Company';
+        document.getElementById('prevFooterPhone').textContent = p.supportPhone || p.phone || '—';
+        document.getElementById('prevFooterEmail').textContent = p.supportEmail || p.email || '—';
+
+        updateFormSummary();
+      }
+
+      // Bill History Table
+      function renderHistoryTable() {
+        const tbody = document.getElementById('historyTbody');
+        const emptyEl = document.getElementById('historyEmptyState');
+        const query = (document.getElementById('historySearchInput').value || '').trim().toLowerCase();
+
+        const filtered = state.bills.filter((bill) => {
+          if (!query) return true;
+          const inNo = (bill.invoiceNo || '').toLowerCase().includes(query);
+          const inClient = (bill.ref.accountName || '').toLowerCase().includes(query);
+          const inItems = bill.items.some((i) => (i.description || '').toLowerCase().includes(query));
+          return inNo || inClient || inItems;
+        });
+
+        tbody.innerHTML = '';
+        if (filtered.length === 0) {
+          emptyEl.classList.remove('hidden');
+          return;
+        }
+        emptyEl.classList.add('hidden');
+
+        filtered.forEach((bill) => {
+          const totals = calculateTotals(bill);
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50 transition';
+          tr.innerHTML = `
+            <td class="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap"></td>
+            <td class="py-3 px-4 text-slate-600 whitespace-nowrap"></td>
+            <td class="py-3 px-4 text-slate-800 max-w-[220px] truncate"></td>
+            <td class="py-3 px-4 text-right text-slate-700 whitespace-nowrap"></td>
+            <td class="py-3 px-4 text-right text-blue-700 whitespace-nowrap"></td>
+            <td class="py-3 px-4 text-right font-semibold text-slate-900 whitespace-nowrap"></td>
+            <td class="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+              <button type="button" data-action="view" data-id="${bill.id}" class="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-800">Open / Print</button>
+              <button type="button" data-action="duplicate" data-id="${bill.id}" class="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-300 text-slate-700 hover:bg-slate-100">Duplicate</button>
+              <button type="button" data-action="delete" data-id="${bill.id}" class="px-2.5 py-1 text-xs font-medium rounded-md text-rose-600 hover:bg-rose-50">Delete</button>
+            </td>
+          `;
+          tr.children[0].textContent = bill.invoiceNo;
+          tr.children[1].textContent = formatDateDMY(bill.date);
+          tr.children[2].textContent = bill.ref.accountName || '—';
+          tr.children[3].textContent = `₹ ${formatINR(totals.subtotal)}`;
+          tr.children[4].textContent = `₹ ${formatINR(totals.cgst + totals.sgst)}`;
+          tr.children[5].textContent = `₹ ${formatINR(totals.grandTotal)}`;
+          tbody.appendChild(tr);
+        });
+      }
+
+      // Issue Bill & Print PDF
+      function issueAndPrintBill() {
+        const b = state.currentBill;
+        const totals = calculateTotals(b);
+        if (!b.ref.accountName.trim()) {
+          showToast('Please enter the Client Account Name in Ref to.', 'error');
+          document.getElementById('refAccountName').focus();
+          return;
+        }
+        if (totals.subtotal <= 0) {
+          showToast('Please add at least one item with an amount greater than 0.', 'error');
+          return;
+        }
+
+        // Check if updating an existing history bill vs issuing a brand-new bill
+        const existingIdx = b.viewingHistoryId
+          ? state.bills.findIndex((x) => x.id === b.viewingHistoryId)
+          : -1;
+
+        const record = {
+          id: existingIdx >= 0 ? b.viewingHistoryId : 'bill_' + Date.now(),
+          invoiceNo: b.invoiceNo.trim(),
+          date: b.date,
+          ref: Object.assign({}, b.ref),
+          items: b.items.map((it) => Object.assign({}, it)),
+          roundOff: Boolean(b.roundOff),
+          issuedAt: new Date().toISOString()
+        };
+
+        if (existingIdx >= 0) {
+          state.bills[existingIdx] = record;
+          showToast(`Updated ${record.invoiceNo} and opening Print / Save PDF.`);
+        } else {
+          state.bills.unshift(record);
+          // Increment auto sequence if invoiceNo matches current auto number or has a trailing number >= nextSeq
+          const expectedAuto = buildInvoiceNumber(state.profile);
+          if (record.invoiceNo === expectedAuto) {
+            state.profile.nextSeq = (parseInt(state.profile.nextSeq, 10) || 1) + 1;
+          } else {
+            const match = record.invoiceNo.match(/(\d+)$/);
+            if (match) {
+              const usedNum = parseInt(match[1], 10);
+              if (usedNum >= (parseInt(state.profile.nextSeq, 10) || 1)) {
+                state.profile.nextSeq = usedNum + 1;
+              }
+            }
+          }
+          b.viewingHistoryId = record.id;
+          showToast(`Issued ${record.invoiceNo}! Next auto bill is ${buildInvoiceNumber(state.profile)}.`);
+        }
+
+        saveState();
+        updateHeaderBadges();
+        renderPreview();
+
+        // Trigger print dialog cleanly
+        setTimeout(() => {
+          window.print();
+        }, 120);
+      }
+
+      // Export CSV
+      function exportHistoryCsv() {
+        if (state.bills.length === 0) {
+          showToast('No bills to export yet.', 'info');
+          return;
+        }
+        const headers = ['Invoice No', 'Date', 'Account Name', 'Client GST', 'Subtotal', 'CGST 9%', 'SGST 9%', 'Grand Total'];
+        const rows = state.bills.map((b) => {
+          const t = calculateTotals(b);
+          return [
+            b.invoiceNo,
+            formatDateDMY(b.date),
+            b.ref.accountName,
+            b.ref.gstNo || '',
+            t.subtotal.toFixed(2),
+            t.cgst.toFixed(2),
+            t.sgst.toFixed(2),
+            t.grandTotal.toFixed(2)
+          ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+        });
+        const csv = [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gst_bills_${todayISO()}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Exported bill history CSV.');
+      }
+
+      // Event Wiring
+      function bindEvents() {
+        // Navigation
+        document.getElementById('navCreateBtn').addEventListener('click', () => setActiveView('create'));
+        document.getElementById('navHistoryBtn').addEventListener('click', () => setActiveView('history'));
+        document.getElementById('navProfileBtn').addEventListener('click', () => setActiveView('profile'));
+
+        // Profile Form live invoice preview
+        ['profInvPrefix', 'profInvYear', 'profNextSeq', 'profSeqPad'].forEach((id) => {
+          document.getElementById(id).addEventListener('input', updateProfileInvoicePreview);
+          document.getElementById(id).addEventListener('change', updateProfileInvoicePreview);
+        });
+
+        // Load Sample Profile
+        document.getElementById('loadDemoProfileBtn').addEventListener('click', () => {
+          state.profile = Object.assign({}, SAMPLE_PROFILE, { terms: DEFAULT_TERMS.slice() });
+          state.currentBill = {
+            invoiceNo: buildInvoiceNumber(state.profile),
+            date: todayISO(),
+            ref: {
+              accountName: 'Chopra Constructions',
+              registeredAddress: 'B - 4/6 Sir Ganga Ram Road, New Delhi - 110060',
+              pan: 'AAMFC2462J',
+              gstNo: '07AAMFC2462J1ZB',
+              shippingAddress: 'High Commission of Canada, Chanakyapuri, New Delhi.'
+            },
+            items: [
+              { id: 'i1', description: 'Table', qty: '1', unitPrice: '8000', amount: '8000', manualAmount: false },
+              { id: 'i2', description: 'Frame', qty: '3', unitPrice: '2600', amount: '7800', manualAmount: false },
+              { id: 'i3', description: 'Trapdoor', qty: '1', unitPrice: '4000', amount: '4000', manualAmount: false }
+            ],
+            roundOff: false,
+            viewingHistoryId: null
+          };
+          saveState();
+          populateProfileForm();
+          setActiveView('create');
+          showToast('Sample layout loaded! You can customize Business Profile anytime.');
+        });
+
+        // Profile Submit
+        document.getElementById('profileForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const termsRaw = document.getElementById('profTerms').value
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean);
+
+          state.profile = Object.assign({}, state.profile, {
+            setupComplete: true,
+            companyName: document.getElementById('profCompanyName').value.trim(),
+            gstNo: document.getElementById('profGstNo').value.trim().toUpperCase(),
+            address: document.getElementById('profAddress').value.trim(),
+            email: document.getElementById('profEmail').value.trim(),
+            phone: document.getElementById('profPhone').value.trim(),
+            supportPhone: document.getElementById('profSupportPhone').value.trim(),
+            supportEmail: document.getElementById('profSupportEmail').value.trim(),
+            invPrefix: document.getElementById('profInvPrefix').value.trim().toUpperCase() || 'INV',
+            invYear: document.getElementById('profInvYear').value.trim(),
+            nextSeq: Math.max(1, parseInt(document.getElementById('profNextSeq').value, 10) || 1),
+            seqPad: parseInt(document.getElementById('profSeqPad').value, 10) || 4,
+            terms: termsRaw.length ? termsRaw : DEFAULT_TERMS.slice()
+          });
+
+          if (!state.currentBill.viewingHistoryId) {
+            state.currentBill.invoiceNo = buildInvoiceNumber(state.profile);
+          }
+          saveState();
+          showToast('Business Profile saved!');
+          setActiveView('create');
+        });
+
+        // Watermark & Signature Uploads
+        document.getElementById('profWatermarkUpload').addEventListener('change', (e) => {
+          handleImageUpload(e.target, 'watermarkDataUrl', 'watermarkStatus', 'clearWatermarkBtn', 'Watermark');
+        });
+        document.getElementById('clearWatermarkBtn').addEventListener('click', () => {
+          state.profile.watermarkDataUrl = '';
+          document.getElementById('profWatermarkUpload').value = '';
+          saveState();
+          populateProfileForm();
+          renderPreview();
+        });
+        document.getElementById('profSignatureUpload').addEventListener('change', (e) => {
+          handleImageUpload(e.target, 'signatureDataUrl', 'signatureStatus', 'clearSignatureBtn', 'Signature');
+        });
+        document.getElementById('clearSignatureBtn').addEventListener('click', () => {
+          state.profile.signatureDataUrl = '';
+          document.getElementById('profSignatureUpload').value = '';
+          saveState();
+          populateProfileForm();
+          renderPreview();
+        });
+
+        // Backup Export / Import
+        document.getElementById('exportBackupBtn').addEventListener('click', () => {
+          const payload = JSON.stringify({
+            profile: state.profile,
+            clients: state.clients,
+            bills: state.bills
+          }, null, 2);
+          const blob = new Blob([payload], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `gst_billing_backup_${todayISO()}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('Backup downloaded.');
+        });
+        document.getElementById('importBackupInput').addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || '{}'));
+              if (!parsed.profile) throw new Error('Invalid backup');
+              state.profile = Object.assign({}, state.profile, parsed.profile);
+              state.clients = Array.isArray(parsed.clients) ? parsed.clients : [];
+              state.bills = Array.isArray(parsed.bills) ? parsed.bills : [];
+              state.currentBill = makeEmptyBill(state.profile);
+              saveState();
+              populateProfileForm();
+              updateHeaderBadges();
+              showToast('Backup restored successfully!');
+            } catch (err) {
+              showToast('Could not read backup file. Make sure it is a valid JSON backup.', 'error');
+            }
+          };
+          reader.readAsText(file);
+          e.target.value = '';
+        });
+
+        // Bill Form Inputs
+        document.getElementById('unlockBillNoCheck').addEventListener('change', (e) => {
+          const input = document.getElementById('billNumberInput');
+          input.readOnly = !e.target.checked;
+          input.classList.toggle('bg-slate-50', !e.target.checked);
+          if (e.target.checked) input.focus();
+        });
+        document.getElementById('billNumberInput').addEventListener('input', (e) => {
+          state.currentBill.invoiceNo = e.target.value;
+          renderPreview();
+        });
+        document.getElementById('billDateInput').addEventListener('input', (e) => {
+          state.currentBill.date = e.target.value;
+          renderPreview();
+        });
+        document.getElementById('refAccountName').addEventListener('input', (e) => {
+          state.currentBill.ref.accountName = e.target.value;
+          renderPreview();
+        });
+        document.getElementById('refRegAddress').addEventListener('input', (e) => {
+          state.currentBill.ref.registeredAddress = e.target.value;
+          renderPreview();
+        });
+        document.getElementById('refPan').addEventListener('input', (e) => {
+          state.currentBill.ref.pan = e.target.value.toUpperCase();
+          renderPreview();
+        });
+        document.getElementById('refGst').addEventListener('input', (e) => {
+          state.currentBill.ref.gstNo = e.target.value.toUpperCase();
+          renderPreview();
+        });
+        document.getElementById('refShipAddress').addEventListener('input', (e) => {
+          state.currentBill.ref.shippingAddress = e.target.value;
+          renderPreview();
+        });
+        document.getElementById('copyRegToShipBtn').addEventListener('click', () => {
+          state.currentBill.ref.shippingAddress = state.currentBill.ref.registeredAddress;
+          document.getElementById('refShipAddress').value = state.currentBill.ref.shippingAddress;
+          renderPreview();
+        });
+        document.getElementById('roundOffCheck').addEventListener('change', (e) => {
+          state.currentBill.roundOff = e.target.checked;
+          renderPreview();
+        });
+
+        // Saved Clients
+        document.getElementById('saveClientBtn').addEventListener('click', () => {
+          const name = state.currentBill.ref.accountName.trim();
+          if (!name) {
+            showToast('Enter an Account Name first to save this client.', 'error');
+            return;
+          }
+          const idx = state.clients.findIndex((c) => c.accountName.toLowerCase() === name.toLowerCase());
+          const clientObj = Object.assign({}, state.currentBill.ref);
+          if (idx >= 0) {
+            state.clients[idx] = clientObj;
+          } else {
+            state.clients.push(clientObj);
+          }
+          saveState();
+          renderSavedClientsDropdown();
+          showToast(`Saved client "${name}" for quick reuse.`);
+        });
+
+        document.getElementById('savedClientsSelect').addEventListener('change', (e) => {
+          const idx = parseInt(e.target.value, 10);
+          if (Number.isNaN(idx) || !state.clients[idx]) return;
+          state.currentBill.ref = Object.assign({}, state.clients[idx]);
+          populateBillForm();
+          renderPreview();
+          e.target.value = '';
+        });
+
+        // Items Delegated Events
+        const itemsContainer = document.getElementById('itemsListContainer');
+        itemsContainer.addEventListener('input', (e) => {
+          const target = e.target;
+          const idx = parseInt(target.getAttribute('data-idx'), 10);
+          const field = target.getAttribute('data-field');
+          if (Number.isNaN(idx) || !field || !state.currentBill.items[idx]) return;
+
+          const item = state.currentBill.items[idx];
+          item[field] = target.value;
+
+          if (field === 'qty' || field === 'unitPrice') {
+            item.manualAmount = false;
+            const q = parseFloat(item.qty);
+            const r = parseFloat(item.unitPrice);
+            if (Number.isFinite(q) && Number.isFinite(r)) {
+              const calc = Math.round(q * r * 100) / 100;
+              item.amount = formatAmountCompact(calc);
+              const amtInput = target.closest('.grid').querySelector('[data-field="amount"]');
+              if (amtInput) amtInput.value = item.amount;
+            }
+          } else if (field === 'amount') {
+            item.manualAmount = true;
+          }
+          renderPreview();
+        });
+
+        itemsContainer.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-remove-idx]');
+          if (!btn) return;
+          const idx = parseInt(btn.getAttribute('data-remove-idx'), 10);
+          if (state.currentBill.items.length <= 1) return;
+          state.currentBill.items.splice(idx, 1);
+          renderItemsEditor();
+          renderPreview();
+        });
+
+        document.getElementById('addItemBtn').addEventListener('click', () => {
+          state.currentBill.items.push({
+            id: 'item_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            description: '',
+            qty: '1',
+            unitPrice: '',
+            amount: '',
+            manualAmount: false
+          });
+          renderItemsEditor();
+          renderPreview();
+        });
+
+        // New Blank Bill
+        document.getElementById('newBlankBillBtn').addEventListener('click', () => {
+          state.currentBill = makeEmptyBill(state.profile);
+          document.getElementById('unlockBillNoCheck').checked = false;
+          populateBillForm();
+          renderPreview();
+          showToast(`Ready for new bill ${state.currentBill.invoiceNo}.`, 'info');
+        });
+
+        // Issue & Print / Print Only
+        document.getElementById('issueAndPrintBtn').addEventListener('click', issueAndPrintBill);
+        document.getElementById('printOnlyBtn').addEventListener('click', () => {
+          window.print();
+        });
+
+        // History Search & Actions
+        document.getElementById('historySearchInput').addEventListener('input', renderHistoryTable);
+        document.getElementById('exportCsvBtn').addEventListener('click', exportHistoryCsv);
+        document.getElementById('historyTbody').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const action = btn.getAttribute('data-action');
+          const id = btn.getAttribute('data-id');
+          const bill = state.bills.find((x) => x.id === id);
+          if (!bill) return;
+
+          if (action === 'view') {
+            state.currentBill = {
+              invoiceNo: bill.invoiceNo,
+              date: bill.date,
+              ref: Object.assign({}, bill.ref),
+              items: bill.items.map((it) => Object.assign({}, it)),
+              roundOff: Boolean(bill.roundOff),
+              viewingHistoryId: bill.id
+            };
+            setActiveView('create');
+            showToast(`Loaded ${bill.invoiceNo} for viewing / reprinting.`, 'info');
+          } else if (action === 'duplicate') {
+            state.currentBill = {
+              invoiceNo: buildInvoiceNumber(state.profile),
+              date: todayISO(),
+              ref: Object.assign({}, bill.ref),
+              items: bill.items.map((it) => Object.assign({}, it)),
+              roundOff: Boolean(bill.roundOff),
+              viewingHistoryId: null
+            };
+            setActiveView('create');
+            showToast(`Duplicated items into new bill ${state.currentBill.invoiceNo}.`);
+          } else if (action === 'delete') {
+            openConfirmModal(
+              'Delete Bill Record',
+              `Remove ${bill.invoiceNo} from history? Your next auto bill number will remain unchanged.`,
+              () => {
+                state.bills = state.bills.filter((x) => x.id !== id);
+                saveState();
+                updateHeaderBadges();
+                renderHistoryTable();
+                showToast(`Deleted ${bill.invoiceNo}.`, 'info');
+              }
+            );
+          }
+        });
+
+        // Modal controls
+        document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirmModal);
+        document.getElementById('confirmOkBtn').addEventListener('click', () => {
+          const fn = pendingConfirmCallback;
+          closeConfirmModal();
+          if (typeof fn === 'function') fn();
+        });
+      }
+
+      // Initialize
+      loadState();
+      bindEvents();
+      setActiveView(state.activeView);
+    })();
+  </script>
+</body>
+</html>

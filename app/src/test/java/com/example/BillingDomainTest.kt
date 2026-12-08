@@ -136,4 +136,24 @@ class BillingDomainTest {
         assertFalse(sanitized.contains("/"))
         assertFalse(sanitized.contains("."))
     }
+
+    @Test
+    fun invoiceTemplateDefaultsToClassicBorderedAndResolvesOptions() {
+        assertEquals(
+            com.example.domain.InvoiceTemplate.CLASSIC_BORDERED,
+            com.example.domain.InvoiceTemplate.fromId(null)
+        )
+        assertEquals(
+            com.example.domain.InvoiceTemplate.CLASSIC_BORDERED,
+            com.example.domain.InvoiceTemplate.fromId("unknown_template")
+        )
+        assertEquals(
+            com.example.domain.InvoiceTemplate.MODERN_LEDGER,
+            com.example.domain.InvoiceTemplate.fromId("modern_ledger")
+        )
+        assertEquals(
+            com.example.domain.InvoiceTemplate.MINIMAL_EXECUTIVE,
+            com.example.domain.InvoiceTemplate.fromId("minimal_executive")
+        )
+    }
 }
