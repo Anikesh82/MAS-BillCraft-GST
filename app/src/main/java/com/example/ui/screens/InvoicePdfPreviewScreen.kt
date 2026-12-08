@@ -1,0 +1,360 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.example.data.BusinessProfile
+import com.example.data.Invoice
+import com.example.data.InvoiceStatus
+import com.example.domain.InvoicePdfGenerator
+import com.example.domain.LogoImageHelper
+import com.example.ui.components.InvoiceStatusBadge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InvoicePdfPreviewScreen(
+    invoice: Invoice,
+    profile: BusinessProfile,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleStatus: (InvoiceStatus) -> Unit,
+    onDelete: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var pdfFile by remember { mutableStateOf<File?>(null) }
+    var renderedPages by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var isGenerating by remember { mutableStateOf(true) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destUri ->
+        val src = pdfFile
+        if (destUri != null && src != null && src.exists()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(destUri)?.use { out ->
+                        src.inputStream().use { input -> input.copyTo(out) }
+                    }
+                    withContext(Dispatchers.Main) {
+                        onMessage("PDF saved successfully")
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        onMessage("Could not save PDF: ${e.localizedMessage}")
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(invoice, profile.logoBase64, profile.watermarkEnabled) {
+        isGenerating = true
+        errorText = null
+        try {
+            val (file, bitmaps) = withContext(Dispatchers.IO) {
+                val logoBmp = LogoImageHelper.decodeBase64(profile.logoBase64)
+                val generated = InvoicePdfGenerator.generatePdfFile(
+                    context = context,
+                    invoice = invoice,
+                    logoBitmap = logoBmp,
+                    watermarkEnabled = profile.watermarkEnabled
+                )
+                val pages = InvoicePdfGenerator.renderPdfPagesToBitmaps(generated)
+                logoBmp?.recycle()
+                generated to pages
+            }
+            pdfFile = file
+            renderedPages = bitmaps
+        } catch (e: Exception) {
+            errorText = e.localizedMessage ?: "Failed to generate PDF preview"
+        } finally {
+            isGenerating = false
+        }
+    }
+
+    DisposableEffect(renderedPages) {
+        onDispose {
+            // Bitmaps are reclaimed cleanly when preview screen leaves composition
+        }
+    }
+
+    val currentEffectiveStatus = invoice.effectiveStatus()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = invoice.invoiceNumber,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        InvoiceStatusBadge(status = currentEffectiveStatus)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("pdf_preview_back_btn")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            val next = if (currentEffectiveStatus == InvoiceStatus.PAID) {
+                                InvoiceStatus.PENDING
+                            } else {
+                                InvoiceStatus.PAID
+                            }
+                            onToggleStatus(next)
+                        },
+                        modifier = Modifier.testTag("pdf_toggle_paid_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = if (currentEffectiveStatus == InvoiceStatus.PAID) "Mark Pending" else "Mark Paid",
+                            tint = if (currentEffectiveStatus == InvoiceStatus.PAID) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.testTag("pdf_edit_invoice_btn")) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Edit invoice")
+                    }
+                    IconButton(onClick = { showDeleteDialog = true }, modifier = Modifier.testTag("pdf_delete_invoice_btn")) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "Delete invoice",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            BottomAppBar(
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val suggestedName = "${invoice.invoiceNumber.replace(Regex("[^A-Za-z0-9_\\-]"), "_")}.pdf"
+                            saveDocumentLauncher.launch(suggestedName)
+                        },
+                        enabled = pdfFile != null && !isGenerating,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("save_pdf_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save PDF")
+                    }
+                    Button(
+                        onClick = {
+                            val file = pdfFile ?: return@Button
+                            try {
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    file
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/pdf"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_SUBJECT, "GST Invoice ${invoice.invoiceNumber}")
+                                    putExtra(
+                                        Intent.EXTRA_TEXT,
+                                        "Please find attached GST Invoice ${invoice.invoiceNumber} from ${invoice.businessName}."
+                                    )
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share GST Invoice PDF"))
+                            } catch (e: Exception) {
+                                onMessage("Unable to share PDF: ${e.localizedMessage}")
+                            }
+                        },
+                        enabled = pdfFile != null && !isGenerating,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("share_pdf_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share PDF")
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(innerPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isGenerating -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Rendering A4 GST Invoice PDF...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                errorText != null -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Text(
+                            text = errorText!!,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 720.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        itemsIndexed(renderedPages) { index, bitmap ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .shadow(6.dp, RoundedCornerShape(8.dp))
+                                    .background(Color.White, RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            ) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "GST Invoice Page ${index + 1}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(595f / 842f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete Invoice?") },
+            text = { Text("This will permanently remove ${invoice.invoiceNumber} from your cloud-synced records.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDelete()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_invoice_btn")
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}

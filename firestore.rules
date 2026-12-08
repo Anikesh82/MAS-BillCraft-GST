@@ -1,0 +1,383 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list &&
+             listVal.size() <= maxItems &&
+             (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidItemList(listVal, minItems, maxItems) {
+      return listVal is list &&
+             listVal.size() >= minItems &&
+             listVal.size() <= maxItems &&
+             (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidBusinessProfile(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.businessName, 0, 120) &&
+             (!('gstNumber' in data) || isValidString(data.gstNumber, 0, 30)) &&
+             (!('address' in data) || isValidString(data.address, 0, 350)) &&
+             (!('email' in data) || isValidString(data.email, 0, 120)) &&
+             (!('phonePrimary' in data) || isValidString(data.phonePrimary, 0, 30)) &&
+             (!('phoneSecondary' in data) || isValidString(data.phoneSecondary, 0, 30)) &&
+             (!('supportPhone' in data) || isValidString(data.supportPhone, 0, 30)) &&
+             (!('supportEmail' in data) || isValidString(data.supportEmail, 0, 120)) &&
+             isValidString(data.invoicePrefix, 1, 16) &&
+             data.nextInvoiceNumber is int && data.nextInvoiceNumber >= 1 && data.nextInvoiceNumber <= 9999999 &&
+             isValidString(data.defaultCurrency, 3, 6) &&
+             isValidString(data.defaultTax1Label, 1, 24) &&
+             data.defaultTax1Rate is number && data.defaultTax1Rate >= 0 && data.defaultTax1Rate <= 100 &&
+             isValidString(data.defaultTax2Label, 0, 24) &&
+             data.defaultTax2Rate is number && data.defaultTax2Rate >= 0 && data.defaultTax2Rate <= 100 &&
+             data.useDualTax is bool &&
+             isValidStringList(data.terms, 15) &&
+             isValidString(data.signatoryLabel, 0, 80) &&
+             (!('logoBase64' in data) || isValidString(data.logoBase64, 0, 250000)) &&
+             data.watermarkEnabled is bool &&
+             data.recurringRemindersEnabled is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomer(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.accountName, 1, 140) &&
+             isValidString(data.registeredAddress, 0, 350) &&
+             isValidString(data.shippingAddress, 0, 350) &&
+             isValidString(data.panNumber, 0, 20) &&
+             isValidString(data.gstNumber, 0, 30) &&
+             isValidString(data.phone, 0, 30) &&
+             isValidString(data.email, 0, 120) &&
+             isValidString(data.preferredCurrency, 3, 6) &&
+             isValidString(data.notes, 0, 400) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoice(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.invoiceNumber, 1, 40) &&
+             data.issueDateMillis is int && data.issueDateMillis >= 0 &&
+             data.dueDateMillis is int && data.dueDateMillis >= 0 &&
+             data.status in ['PENDING', 'PAID', 'OVERDUE'] &&
+             isValidString(data.currencyCode, 3, 6) &&
+             isValidString(data.customerId, 0, 128) &&
+             isValidString(data.customerName, 1, 140) &&
+             isValidString(data.customerRegisteredAddress, 0, 350) &&
+             isValidString(data.customerShippingAddress, 0, 350) &&
+             isValidString(data.customerPan, 0, 20) &&
+             isValidString(data.customerGst, 0, 30) &&
+             isValidString(data.customerPhone, 0, 30) &&
+             isValidString(data.customerEmail, 0, 120) &&
+             isValidString(data.businessName, 1, 140) &&
+             isValidString(data.businessGst, 0, 30) &&
+             isValidString(data.businessAddress, 0, 350) &&
+             isValidString(data.businessEmail, 0, 120) &&
+             isValidString(data.businessPhones, 0, 80) &&
+             isValidString(data.supportPhone, 0, 30) &&
+             isValidString(data.supportEmail, 0, 120) &&
+             isValidString(data.signatoryLabel, 0, 80) &&
+             isValidItemList(data.items, 1, 50) &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             isValidString(data.tax1Label, 0, 24) &&
+             data.tax1Rate is number && data.tax1Rate >= 0 && data.tax1Rate <= 100 &&
+             data.tax1Amount is number && data.tax1Amount >= 0 &&
+             isValidString(data.tax2Label, 0, 24) &&
+             data.tax2Rate is number && data.tax2Rate >= 0 && data.tax2Rate <= 100 &&
+             data.tax2Amount is number && data.tax2Amount >= 0 &&
+             data.useDualTax is bool &&
+             data.grandTotal is number && data.grandTotal >= 0 &&
+             isValidString(data.amountInWords, 1, 400) &&
+             isValidStringList(data.terms, 15) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTaxPreset(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.name, 1, 80) &&
+             isValidString(data.region, 0, 60) &&
+             isValidString(data.currencyCode, 3, 6) &&
+             isValidString(data.tax1Label, 1, 24) &&
+             data.tax1Rate is number && data.tax1Rate >= 0 && data.tax1Rate <= 100 &&
+             isValidString(data.tax2Label, 0, 24) &&
+             data.tax2Rate is number && data.tax2Rate >= 0 && data.tax2Rate <= 100 &&
+             data.useDualTax is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecurringSchedule(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.title, 1, 120) &&
+             isValidString(data.customerId, 0, 128) &&
+             isValidString(data.customerName, 1, 140) &&
+             isValidString(data.currencyCode, 3, 6) &&
+             data.frequency in ['WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] &&
+             data.nextDueDateMillis is int && data.nextDueDateMillis >= 0 &&
+             data.lastGeneratedDateMillis is int && data.lastGeneratedDateMillis >= 0 &&
+             data.active is bool &&
+             isValidItemList(data.items, 1, 50) &&
+             isValidString(data.tax1Label, 0, 24) &&
+             data.tax1Rate is number && data.tax1Rate >= 0 && data.tax1Rate <= 100 &&
+             isValidString(data.tax2Label, 0, 24) &&
+             data.tax2Rate is number && data.tax2Rate >= 0 && data.tax2Rate <= 100 &&
+             data.useDualTax is bool &&
+             data.estimatedTotal is number && data.estimatedTotal >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Per-User Isolated Collections ---
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      match /profile/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         profileId == 'business' &&
+                         incoming().keys().hasAll([
+                           'userId', 'businessName', 'invoicePrefix', 'nextInvoiceNumber',
+                           'defaultCurrency', 'defaultTax1Label', 'defaultTax1Rate',
+                           'defaultTax2Label', 'defaultTax2Rate', 'useDualTax',
+                           'terms', 'signatoryLabel', 'watermarkEnabled',
+                           'recurringRemindersEnabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'businessName', 'gstNumber', 'address', 'email',
+                           'phonePrimary', 'phoneSecondary', 'supportPhone', 'supportEmail',
+                           'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+                           'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
+                           'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
+                           'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBusinessProfile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         profileId == 'business' &&
+                         isValidBusinessProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'businessName', 'gstNumber', 'address', 'email',
+                             'phonePrimary', 'phoneSecondary', 'supportPhone', 'supportEmail',
+                             'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
+                             'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
+                             'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
+                             'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
+                             'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isOwner(userId) && isValidId(customerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'accountName', 'registeredAddress', 'shippingAddress',
+                           'panNumber', 'gstNumber', 'phone', 'email',
+                           'preferredCurrency', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'accountName', 'registeredAddress', 'shippingAddress',
+                           'panNumber', 'gstNumber', 'phone', 'email',
+                           'preferredCurrency', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCustomer(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         isValidCustomer(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'accountName', 'registeredAddress', 'shippingAddress',
+                           'panNumber', 'gstNumber', 'phone', 'email',
+                           'preferredCurrency', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(customerId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isOwner(userId) && isValidId(invoiceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(invoiceId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'invoiceNumber', 'issueDateMillis', 'dueDateMillis',
+                           'status', 'currencyCode', 'customerId', 'customerName',
+                           'customerRegisteredAddress', 'customerShippingAddress',
+                           'customerPan', 'customerGst', 'customerPhone', 'customerEmail',
+                           'businessName', 'businessGst', 'businessAddress', 'businessEmail',
+                           'businessPhones', 'supportPhone', 'supportEmail', 'signatoryLabel',
+                           'items', 'subtotal', 'tax1Label', 'tax1Rate', 'tax1Amount',
+                           'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax',
+                           'grandTotal', 'amountInWords', 'terms', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'invoiceNumber', 'issueDateMillis', 'dueDateMillis',
+                           'status', 'currencyCode', 'customerId', 'customerName',
+                           'customerRegisteredAddress', 'customerShippingAddress',
+                           'customerPan', 'customerGst', 'customerPhone', 'customerEmail',
+                           'businessName', 'businessGst', 'businessAddress', 'businessEmail',
+                           'businessPhones', 'supportPhone', 'supportEmail', 'signatoryLabel',
+                           'items', 'subtotal', 'tax1Label', 'tax1Rate', 'tax1Amount',
+                           'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax',
+                           'grandTotal', 'amountInWords', 'terms', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidInvoice(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Status change
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+                           // Action: Full invoice edit
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'invoiceNumber', 'issueDateMillis', 'dueDateMillis',
+                             'status', 'currencyCode', 'customerId', 'customerName',
+                             'customerRegisteredAddress', 'customerShippingAddress',
+                             'customerPan', 'customerGst', 'customerPhone', 'customerEmail',
+                             'businessName', 'businessGst', 'businessAddress', 'businessEmail',
+                             'businessPhones', 'supportPhone', 'supportEmail', 'signatoryLabel',
+                             'items', 'subtotal', 'tax1Label', 'tax1Rate', 'tax1Amount',
+                             'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax',
+                             'grandTotal', 'amountInWords', 'terms', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(invoiceId);
+      }
+
+      match /taxPresets/{presetId} {
+        allow get: if isOwner(userId) && isValidId(presetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(presetId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'region', 'currencyCode',
+                           'tax1Label', 'tax1Rate', 'tax2Label', 'tax2Rate',
+                           'useDualTax', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'region', 'currencyCode',
+                           'tax1Label', 'tax1Rate', 'tax2Label', 'tax2Rate',
+                           'useDualTax', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTaxPreset(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(presetId) &&
+                         isValidTaxPreset(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'region', 'currencyCode',
+                           'tax1Label', 'tax1Rate', 'tax2Label', 'tax2Rate',
+                           'useDualTax', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(presetId);
+      }
+
+      match /recurringSchedules/{scheduleId} {
+        allow get: if isOwner(userId) && isValidId(scheduleId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(scheduleId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'customerId', 'customerName',
+                           'currencyCode', 'frequency', 'nextDueDateMillis',
+                           'lastGeneratedDateMillis', 'active', 'items',
+                           'tax1Label', 'tax1Rate', 'tax2Label', 'tax2Rate',
+                           'useDualTax', 'estimatedTotal', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'customerId', 'customerName',
+                           'currencyCode', 'frequency', 'nextDueDateMillis',
+                           'lastGeneratedDateMillis', 'active', 'items',
+                           'tax1Label', 'tax1Rate', 'tax2Label', 'tax2Rate',
+                           'useDualTax', 'estimatedTotal', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidRecurringSchedule(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(scheduleId) &&
+                         isValidRecurringSchedule(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Toggle active state
+                           incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+                           // Action: Advance schedule after invoice generation
+                           incoming().diff(existing()).affectedKeys().hasOnly(['nextDueDateMillis', 'lastGeneratedDateMillis', 'updatedAt']) ||
+                           // Action: Edit schedule details
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'customerId', 'customerName', 'currencyCode',
+                             'frequency', 'nextDueDateMillis', 'lastGeneratedDateMillis',
+                             'active', 'items', 'tax1Label', 'tax1Rate', 'tax2Label',
+                             'tax2Rate', 'useDualTax', 'estimatedTotal', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(scheduleId);
+      }
+    }
+  }
+}

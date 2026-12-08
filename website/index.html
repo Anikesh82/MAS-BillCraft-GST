@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MAS BillCraft GST — Download Android App</title>
+  <meta name="description" content="Download MAS BillCraft GST for Android. Automatic CGST & SGST calculation, totals in numbers and words, exact bordered A4 PDF invoices, customer history, revenue charts, and offline cloud sync." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f4f7f6;
+      --surface: #ffffff;
+      --surface-soft: #f8fafa;
+      --ink: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+      --primary: #047857;
+      --primary-dark: #065f46;
+      --primary-soft: #d1fae5;
+      --secondary: #0f766e;
+      --radius-lg: 20px;
+      --radius-md: 14px;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background:
+        radial-gradient(circle at top left, rgba(4, 120, 87, 0.12), transparent 36%),
+        radial-gradient(circle at top right, rgba(15, 118, 110, 0.10), transparent 32%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(244, 247, 246, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(203, 213, 225, 0.7);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 800;
+      font-size: 1.08rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #064e3b, #047857 55%, #0f766e);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      box-shadow: 0 6px 14px rgba(4, 120, 87, 0.25);
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 20px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+
+    .btn:active { transform: scale(0.98); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(4, 120, 87, 0.28);
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(135deg, var(--primary-dark), var(--primary));
+      box-shadow: 0 10px 24px rgba(4, 120, 87, 0.34);
+    }
+
+    .btn-outline {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .btn-outline:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 56px 0 40px;
+      display: grid;
+      grid-template-columns: 1.12fr 0.88fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4vw, 3.1rem);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      margin-bottom: 16px;
+    }
+
+    h1 span { color: var(--primary); }
+
+    .lead {
+      font-size: 1.05rem;
+      color: var(--muted);
+      margin-bottom: 28px;
+      max-width: 540px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .meta-note {
+      font-size: 0.84rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    /* Sample Invoice Paper Mockup */
+    .invoice-mockup {
+      background: #fff;
+      border: 1.5px solid #0f172a;
+      border-radius: 8px;
+      padding: 18px;
+      box-shadow: var(--shadow);
+      font-size: 0.78rem;
+      color: #0f172a;
+      position: relative;
+    }
+
+    .inv-top {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 0.7rem;
+      margin-bottom: 10px;
+    }
+
+    .inv-center {
+      text-align: center;
+      padding-bottom: 10px;
+      border-bottom: 1.5px solid #0f172a;
+    }
+
+    .inv-center h3 {
+      font-size: 1.15rem;
+      letter-spacing: 0.04em;
+      font-weight: 700;
+    }
+
+    .inv-banner {
+      padding: 6px 0;
+      font-weight: 800;
+      text-decoration: underline;
+      border-bottom: 1.5px solid #0f172a;
+    }
+
+    .inv-ref {
+      padding: 8px 0;
+      border-bottom: 1.5px solid #0f172a;
+      line-height: 1.45;
+    }
+
+    .inv-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 0;
+    }
+
+    .inv-table th, .inv-table td {
+      border: 1px solid #0f172a;
+      padding: 5px 6px;
+      text-align: left;
+    }
+
+    .inv-table th {
+      text-align: center;
+      font-weight: 700;
+      background: #f8fafc;
+    }
+
+    .inv-table td.num { text-align: right; }
+    .inv-table td.ctr { text-align: center; }
+
+    .tax-link {
+      color: #0c5cba;
+      text-decoration: underline;
+      text-align: center !important;
+      font-weight: 600;
+    }
+
+    .grand-row td {
+      font-weight: 800;
+      background: #f0fdf4;
+    }
+
+    /* Sections */
+    section { padding: 40px 0; }
+
+    .section-title {
+      font-size: 1.6rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+    }
+
+    .card-badge {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: 1.02rem;
+      margin-bottom: 6px;
+    }
+
+    .card p {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .install-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .step-num {
+      display: inline-flex;
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: #fff;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      margin-bottom: 10px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: #fff;
+      padding: 12px 18px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 50;
+    }
+
+    .toast.show { opacity: 1; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 44px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; padding-top: 32px; }
+      .grid-3, .install-box { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M6 3h8l4 4v14H6V3z" fill="#ffffff" />
+            <path d="M14 3v4h4" fill="#a7f3d0" />
+            <rect x="8.5" y="10" width="7" height="1.8" rx="0.9" fill="#047857" />
+            <rect x="8.5" y="13.5" width="5.5" height="1.8" rx="0.9" fill="#0f766e" />
+          </svg>
+        </span>
+        <span>MAS BillCraft GST</span>
+      </a>
+      <a class="btn btn-primary" href="./MAS-BillCraft-GST.apk" download>
+        Download APK
+      </a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <div class="pill">Android 7.0+ &bull; Offline Mode + Cloud Sync</div>
+        <h1>Smart GST Billing &amp; <span>A4 PDF Invoices</span> on Your Phone</h1>
+        <p class="lead">
+          Automatically calculate separate <strong>CGST (9%)</strong> and <strong>SGST (9%)</strong>, convert grand totals into both formatted numbers and Indian/International words, manage your customer directory, and sync across devices.
+        </p>
+        <div class="hero-actions">
+          <a id="downloadBtn" class="btn btn-primary" href="./MAS-BillCraft-GST.apk" download>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Download for Android (.APK)
+          </a>
+          <button id="copyLinkBtn" class="btn btn-outline" type="button">
+            Copy Link for Phone
+          </button>
+        </div>
+        <div class="meta-note">
+          <span>Version 1.0</span>
+          <span>&bull;</span>
+          <span>Default: INR (&#8377;) CGST 9% + SGST 9%</span>
+          <span>&bull;</span>
+          <span>Google Sign-In Cloud Backup</span>
+        </div>
+      </div>
+
+      <!-- Bordered A4 Invoice Preview Card -->
+      <div class="invoice-mockup" aria-label="Sample GST PDF Invoice Preview">
+        <div class="inv-top">
+          <span class="mono">GST NO. 27AAAAA0000A1Z5</span>
+          <span class="mono">DATE: 24-11-2026</span>
+        </div>
+        <div class="inv-center">
+          <h3>YOUR BUSINESS NAME</h3>
+          <div style="font-size:0.68rem;color:#475569;">100 BUSINESS PARK, NEW DELHI - 110001</div>
+          <div style="font-size:0.66rem;color:#475569;">EMAIL- BILLING@YOURBUSINESS.COM | MOB. +91 98XXXXXXXX</div>
+        </div>
+        <div class="inv-banner mono">INVOICE: INV-2026-0001</div>
+        <div class="inv-ref">
+          <strong>Ref to:</strong><br />
+          Account Name &ndash; Client Company Pvt. Ltd.<br />
+          Registered Address &ndash; Client Registered Address<br />
+          <strong>PAN - AAAAA0000A, G.S.T. NO. &ndash; 07AAAAA0000A1Z5</strong>
+        </div>
+        <table class="inv-table">
+          <thead>
+            <tr>
+              <th>S.No</th>
+              <th>Description</th>
+              <th>Qty</th>
+              <th>Price</th>
+              <th>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="ctr">1</td>
+              <td>Custom Table</td>
+              <td class="ctr mono">1</td>
+              <td class="num mono">8000</td>
+              <td class="num mono">8000</td>
+            </tr>
+            <tr>
+              <td class="ctr">2</td>
+              <td>Wooden Frame</td>
+              <td class="ctr mono">3</td>
+              <td class="num mono">2600</td>
+              <td class="num mono">7800</td>
+            </tr>
+            <tr>
+              <td class="ctr">3</td>
+              <td>Trapdoor Unit</td>
+              <td class="ctr mono">1</td>
+              <td class="num mono">7500</td>
+              <td class="num mono">7500</td>
+            </tr>
+            <tr>
+              <td colspan="2" rowspan="3" style="vertical-align:bottom;font-size:0.69rem;">
+                <em>Watermark &amp; automatic tax breakdown</em>
+              </td>
+              <td colspan="2" class="ctr"><strong>Total</strong></td>
+              <td class="num mono">23300</td>
+            </tr>
+            <tr>
+              <td colspan="2" class="tax-link">CGST@9%</td>
+              <td class="num mono">2097</td>
+            </tr>
+            <tr>
+              <td colspan="2" class="tax-link">SGST@9%</td>
+              <td class="num mono">2097</td>
+            </tr>
+            <tr class="grand-row">
+              <td colspan="2" style="font-weight:600;font-size:0.68rem;">
+                Amount in Words: Rupees Twenty-Seven Thousand Four Hundred Ninety-Four Only
+              </td>
+              <td colspan="2" class="ctr" style="font-size:0.7rem;">Total Inclusive of Tax</td>
+              <td class="num mono">&#8377; 27,494.00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="section-title">Everything Built for Daily GST Billing</h2>
+      <p class="section-sub">Fast, accurate, and ready offline or online on any Android phone or tablet.</p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-badge">%</div>
+          <h3>Auto CGST &amp; SGST + Custom Taxes</h3>
+          <p>Defaults to INR (&#8377;) with separate CGST 9% and SGST 9% rows, plus customizable presets for IGST, VAT, and regional rates.</p>
+        </div>
+        <div class="card">
+          <div class="card-badge">PDF</div>
+          <h3>Exact Bordered A4 PDFs</h3>
+          <p>Export print-ready tax invoices with automatic amount in words, optional business logo, subtle watermark, and payment terms.</p>
+        </div>
+        <div class="card">
+          <div class="card-badge">&#9729;</div>
+          <h3>Offline Mode &amp; Cloud Sync</h3>
+          <p>Generate and share invoices even with zero signal; changes sync securely across devices when you reconnect via Google Sign-In.</p>
+        </div>
+        <div class="card">
+          <div class="card-badge">&#8377;</div>
+          <h3>Multi-Currency Support</h3>
+          <p>Bill local clients in INR with Indian numbering (Lakhs/Crores) or global clients in USD, EUR, GBP, AED, CAD, AUD, and SGD.</p>
+        </div>
+        <div class="card">
+          <div class="card-badge">&#128202;</div>
+          <h3>Revenue Analytics &amp; History</h3>
+          <p>Track monthly revenue, collected vs. pending balances, GST collected, and complete per-customer billing history at a glance.</p>
+        </div>
+        <div class="card">
+          <div class="card-badge">&#128276;</div>
+          <h3>Recurring Billing Alerts</h3>
+          <p>Set weekly, monthly, quarterly, or yearly schedules with automated Android notifications and one-tap invoice generation.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2 class="section-title">How to Install on Android Phones</h2>
+      <p class="section-sub">Follow these three quick steps after downloading the APK file.</p>
+      <div class="install-box">
+        <div>
+          <span class="step-num">1</span>
+          <h3>Download the APK</h3>
+          <p style="font-size:0.9rem;color:var(--muted);">Tap <strong>Download for Android (.APK)</strong> above on your mobile browser (or transfer the file from your laptop).</p>
+        </div>
+        <div>
+          <span class="step-num">2</span>
+          <h3>Allow Installation</h3>
+          <p style="font-size:0.9rem;color:var(--muted);">Open the downloaded file. If prompted by Android, enable <em>Install unknown apps</em> for your browser or Files app.</p>
+        </div>
+        <div>
+          <span class="step-num">3</span>
+          <h3>Sign In &amp; Set Up Business</h3>
+          <p style="font-size:0.9rem;color:var(--muted);">Launch <strong>MAS BillCraft GST</strong>, sign in with Google to activate cloud backup, and enter your business GSTIN &amp; details in Settings.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <strong>MAS BillCraft GST</strong> &mdash; Precision GST Invoicing &amp; Analytics for Android
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite">Link copied to clipboard</div>
+
+  <script>
+    const copyBtn = document.getElementById('copyLinkBtn');
+    const toast = document.getElementById('toast');
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2600);
+    }
+
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast('Download page link copied — paste on your phone!');
+      } catch {
+        showToast('Copy the URL from your browser address bar to open on your phone.');
+      }
+    });
+  </script>
+</body>
+</html>

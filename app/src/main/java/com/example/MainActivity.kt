@@ -1,0 +1,732 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.ActiveLocalSession
+import com.example.auth.LocalAuthResult
+import com.example.auth.LocalCredentialManager
+import com.example.auth.SessionMode
+import com.example.auth.authStateFlow
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.signOutUser
+import com.example.data.BillingRepository
+import com.example.data.CapLimitType
+import com.example.data.Customer
+import com.example.data.Invoice
+import com.example.data.LocalBillingStore
+import com.example.data.RecurringSchedule
+import com.example.data.WorkspaceAccessPolicy
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CustomersScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.InvoiceEditorScreen
+import com.example.ui.screens.InvoicePdfPreviewScreen
+import com.example.ui.screens.InvoicesScreen
+import com.example.ui.screens.RecurringEditorDialog
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.BillCraftTheme
+import com.example.viewmodel.BillingViewModel
+import com.example.viewmodel.UiState
+import com.example.worker.RecurringReminderWorker
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            BillCraftTheme {
+                AppRoot()
+            }
+        }
+    }
+}
+
+private enum class MainTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    DASHBOARD("dashboard", "Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    INVOICES("invoices", "Invoices", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    CUSTOMERS("customers", "Customers", Icons.Filled.Groups, Icons.Outlined.Groups),
+    SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+private sealed interface ActiveOverlay {
+    data object None : ActiveOverlay
+    data class InvoiceEditor(
+        val existing: Invoice? = null,
+        val prefillCustomer: Customer? = null,
+        val prefillRecurring: RecurringSchedule? = null
+    ) : ActiveOverlay
+
+    data class PdfPreview(val invoiceId: String) : ActiveOverlay
+}
+
+@Composable
+private fun AppRoot() {
+    val context = LocalContext.current
+    val auth = Firebase.auth
+    val firebaseUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val localCredentialManager = remember(context) { LocalCredentialManager(context) }
+
+    var localSession by remember { mutableStateOf(localCredentialManager.loadActiveSession()) }
+    var hasVisitedAuthManually by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(firebaseUser?.uid) {
+        if (firebaseUser != null && localSession != ActiveLocalSession.None) {
+            localCredentialManager.clearActiveSession()
+            localSession = ActiveLocalSession.None
+        }
+    }
+
+    val sessionMode: SessionMode = when {
+        firebaseUser != null -> SessionMode.GoogleCloud(
+            uid = firebaseUser!!.uid,
+            email = firebaseUser!!.email
+        )
+        localSession is ActiveLocalSession.LocalUser -> SessionMode.LocalAccount(
+            userId = (localSession as ActiveLocalSession.LocalUser).userId
+        )
+        localSession is ActiveLocalSession.Guest -> SessionMode.GuestLocal
+        else -> SessionMode.Unauthenticated
+    }
+
+    when (sessionMode) {
+        SessionMode.Unauthenticated -> {
+            AuthScreen(
+                credentialManagerLocal = localCredentialManager,
+                allowAutoGoogleSignIn = !hasVisitedAuthManually,
+                onGoogleAuthSuccess = {
+                    // Firebase authStateFlow updates automatically; keep guest/local data isolated
+                },
+                onLocalAuthSuccess = { userId ->
+                    localSession = ActiveLocalSession.LocalUser(userId)
+                },
+                onContinueAsGuest = {
+                    localCredentialManager.saveActiveSession(ActiveLocalSession.Guest)
+                    localSession = ActiveLocalSession.Guest
+                }
+            )
+        }
+
+        is SessionMode.GoogleCloud,
+        is SessionMode.LocalAccount,
+        SessionMode.GuestLocal -> {
+            val sessionKey = when (sessionMode) {
+                is SessionMode.GoogleCloud -> "google_${sessionMode.uid}"
+                is SessionMode.LocalAccount -> "local_${sessionMode.userId}"
+                SessionMode.GuestLocal -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
+                SessionMode.Unauthenticated -> "unauth"
+            }
+
+            key(sessionKey) {
+                BillingWorkspaceShell(
+                    sessionMode = sessionMode,
+                    sessionKey = sessionKey,
+                    localCredentialManager = localCredentialManager,
+                    onRequestAuthScreen = {
+                        hasVisitedAuthManually = true
+                        localCredentialManager.clearActiveSession()
+                        localSession = ActiveLocalSession.None
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillingWorkspaceShell(
+    sessionMode: SessionMode,
+    sessionKey: String,
+    localCredentialManager: LocalCredentialManager,
+    onRequestAuthScreen: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val accessPolicy = remember(sessionMode) {
+        when (sessionMode) {
+            is SessionMode.GoogleCloud -> WorkspaceAccessPolicy.googleCloud()
+            is SessionMode.LocalAccount -> WorkspaceAccessPolicy.localAccount(sessionMode.userId)
+            SessionMode.GuestLocal -> WorkspaceAccessPolicy.guest()
+            SessionMode.Unauthenticated -> WorkspaceAccessPolicy.guest()
+        }
+    }
+
+    val workspaceUserId = when (sessionMode) {
+        is SessionMode.GoogleCloud -> sessionMode.uid
+        is SessionMode.LocalAccount -> sessionMode.userId
+        SessionMode.GuestLocal -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
+        SessionMode.Unauthenticated -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
+    }
+
+    val userEmail = (sessionMode as? SessionMode.GoogleCloud)?.email
+
+    val viewModel: BillingViewModel = viewModel(
+        key = sessionKey,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val dataSource = when (sessionMode) {
+                    is SessionMode.GoogleCloud -> {
+                        val db = BillingRepository.createConfiguredFirestore(app)
+                        BillingRepository(db)
+                    }
+                    is SessionMode.LocalAccount -> {
+                        LocalBillingStore(app, "local_${sessionMode.userId}")
+                    }
+                    SessionMode.GuestLocal,
+                    SessionMode.Unauthenticated -> {
+                        LocalBillingStore(app, WorkspaceAccessPolicy.GUEST_WORKSPACE_ID)
+                    }
+                }
+                BillingViewModel(dataSource, workspaceUserId, accessPolicy)
+            }
+        }
+    )
+
+    val workspaceUiState by viewModel.workspaceState.collectAsStateWithLifecycle()
+    val selectedCurrency by viewModel.selectedDashboardCurrency.collectAsStateWithLifecycle()
+    val monthsWindow by viewModel.dashboardMonthsWindow.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val capPrompt by viewModel.capPrompt.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var activeTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
+    var activeOverlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
+    var editingRecurring by remember { mutableStateOf<RecurringSchedule?>(null) }
+    var showNewRecurringDialog by remember { mutableStateOf(false) }
+
+    var isUsingDefaultSeedPwd by remember(sessionMode) {
+        mutableStateOf(
+            sessionMode is SessionMode.LocalAccount &&
+                localCredentialManager.isUsingDefaultSeedPassword(sessionMode.userId)
+        )
+    }
+
+    fun launchGoogleUpgrade() {
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = {
+                // Keep guest/local files isolated; Firebase authStateFlow switches to GoogleCloud automatically
+            },
+            onAuthError = { err ->
+                viewModel.showMessage(err)
+            },
+            onAuthCancelled = {
+                // Stay in current workspace cleanly
+            }
+        )
+    }
+
+    fun openNewInvoiceChecked(
+        prefillCustomer: Customer? = null,
+        prefillRecurring: RecurringSchedule? = null
+    ) {
+        if (viewModel.canStartNewInvoice()) {
+            activeOverlay = ActiveOverlay.InvoiceEditor(
+                prefillCustomer = prefillCustomer,
+                prefillRecurring = prefillRecurring
+            )
+        }
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    // Keep WorkManager synced with the user's recurring reminders preference (disabled in Guest Mode)
+    val reminderPref = (workspaceUiState as? UiState.Success)?.data?.profile?.recurringRemindersEnabled
+    LaunchedEffect(reminderPref, accessPolicy.allowRecurring) {
+        if (!accessPolicy.allowRecurring) {
+            RecurringReminderWorker.schedulePeriodicReminders(context, false)
+        } else if (reminderPref != null) {
+            RecurringReminderWorker.schedulePeriodicReminders(context, reminderPref)
+        }
+    }
+
+    when (val state = workspaceUiState) {
+        UiState.Loading -> {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (accessPolicy.isCloudSynced) {
+                                "Syncing MAS BillCraft GST..."
+                            } else {
+                                "Loading offline workspace..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        is UiState.Error -> {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Sync Error",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        is UiState.Success -> {
+            val workspace = state.data
+
+            when (val overlay = activeOverlay) {
+                is ActiveOverlay.InvoiceEditor -> {
+                    InvoiceEditorScreen(
+                        workspace = workspace,
+                        existingInvoice = overlay.existing,
+                        prefillCustomer = overlay.prefillCustomer,
+                        prefillRecurring = overlay.prefillRecurring,
+                        onBack = { activeOverlay = ActiveOverlay.None },
+                        onSave = { invoice, saveCust, openPdf, sourceRecurringId ->
+                            viewModel.saveInvoice(
+                                invoice = invoice,
+                                saveCustomerToDirectory = saveCust,
+                                sourceRecurringId = sourceRecurringId
+                            ) { savedId ->
+                                activeOverlay = if (openPdf) {
+                                    ActiveOverlay.PdfPreview(savedId)
+                                } else {
+                                    ActiveOverlay.None
+                                }
+                            }
+                        }
+                    )
+                }
+
+                is ActiveOverlay.PdfPreview -> {
+                    val targetInvoice = workspace.invoices.firstOrNull { it.id == overlay.invoiceId }
+                    if (targetInvoice == null) {
+                        activeOverlay = ActiveOverlay.None
+                    } else {
+                        InvoicePdfPreviewScreen(
+                            invoice = targetInvoice,
+                            profile = workspace.profile,
+                            onBack = { activeOverlay = ActiveOverlay.None },
+                            onEdit = {
+                                activeOverlay = ActiveOverlay.InvoiceEditor(existing = targetInvoice)
+                            },
+                            onToggleStatus = { nextStatus ->
+                                viewModel.updateInvoiceStatus(targetInvoice.id, nextStatus)
+                            },
+                            onDelete = {
+                                viewModel.deleteInvoice(targetInvoice.id)
+                                activeOverlay = ActiveOverlay.None
+                            },
+                            onMessage = { viewModel.showMessage(it) }
+                        )
+                    }
+                }
+
+                ActiveOverlay.None -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useRail = maxWidth >= 680.dp
+
+                        Scaffold(
+                            contentWindowInsets = WindowInsets.safeDrawing,
+                            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                            bottomBar = {
+                                if (!useRail) {
+                                    NavigationBar {
+                                        MainTab.entries.forEach { tab ->
+                                            val selected = activeTab == tab
+                                            NavigationBarItem(
+                                                selected = selected,
+                                                onClick = { activeTab = tab },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label
+                                                    )
+                                                },
+                                                label = { Text(tab.label) },
+                                                modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            floatingActionButton = {
+                                if (activeTab == MainTab.DASHBOARD || activeTab == MainTab.INVOICES) {
+                                    ExtendedFloatingActionButton(
+                                        onClick = { openNewInvoiceChecked() },
+                                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                        text = { Text("New Invoice") },
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.testTag("fab_new_invoice")
+                                    )
+                                }
+                            }
+                        ) { innerPadding ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                if (useRail) {
+                                    NavigationRail(
+                                        header = {
+                                            FloatingActionButton(
+                                                onClick = { openNewInvoiceChecked() },
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier
+                                                    .padding(vertical = 8.dp)
+                                                    .testTag("rail_new_invoice")
+                                            ) {
+                                                Icon(Icons.Filled.Add, contentDescription = "New Invoice")
+                                            }
+                                        }
+                                    ) {
+                                        MainTab.entries.forEach { tab ->
+                                            val selected = activeTab == tab
+                                            NavigationRailItem(
+                                                selected = selected,
+                                                onClick = { activeTab = tab },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label
+                                                    )
+                                                },
+                                                label = { Text(tab.label) },
+                                                modifier = Modifier.testTag("rail_tab_${tab.route}")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when (activeTab) {
+                                        MainTab.DASHBOARD -> {
+                                            val metrics = remember(workspace, selectedCurrency, monthsWindow) {
+                                                viewModel.computeDashboardMetrics(
+                                                    workspace = workspace,
+                                                    selectedCurrencyOverride = selectedCurrency,
+                                                    monthsWindow = monthsWindow
+                                                )
+                                            }
+                                            DashboardScreen(
+                                                workspace = workspace,
+                                                metrics = metrics,
+                                                monthsWindow = monthsWindow,
+                                                onSelectCurrency = viewModel::setDashboardCurrency,
+                                                onSelectMonthsWindow = viewModel::setDashboardMonthsWindow,
+                                                onCreateInvoice = { openNewInvoiceChecked() },
+                                                onOpenSettings = { activeTab = MainTab.SETTINGS },
+                                                onOpenInvoices = { activeTab = MainTab.INVOICES },
+                                                onPreviewInvoice = { inv -> activeOverlay = ActiveOverlay.PdfPreview(inv.id) },
+                                                onGenerateFromRecurring = { rec ->
+                                                    openNewInvoiceChecked(prefillRecurring = rec)
+                                                },
+                                                onOpenAuth = onRequestAuthScreen,
+                                                onConnectGoogle = ::launchGoogleUpgrade
+                                            )
+                                        }
+
+                                        MainTab.INVOICES -> {
+                                            InvoicesScreen(
+                                                workspace = workspace,
+                                                onCreateInvoice = { openNewInvoiceChecked() },
+                                                onPreviewInvoice = { inv -> activeOverlay = ActiveOverlay.PdfPreview(inv.id) },
+                                                onEditInvoice = { inv -> activeOverlay = ActiveOverlay.InvoiceEditor(existing = inv) },
+                                                onToggleInvoiceStatus = { inv, nextStatus ->
+                                                    viewModel.updateInvoiceStatus(inv.id, nextStatus)
+                                                },
+                                                onAddRecurring = {
+                                                    if (viewModel.canUseRecurring()) {
+                                                        showNewRecurringDialog = true
+                                                    }
+                                                },
+                                                onEditRecurring = { editingRecurring = it },
+                                                onToggleRecurring = { rec, active ->
+                                                    viewModel.toggleRecurringSchedule(rec.id, active)
+                                                },
+                                                onDeleteRecurring = { rec ->
+                                                    viewModel.deleteRecurringSchedule(rec.id)
+                                                },
+                                                onGenerateFromRecurring = { rec ->
+                                                    openNewInvoiceChecked(prefillRecurring = rec)
+                                                },
+                                                onOpenAuth = onRequestAuthScreen
+                                            )
+                                        }
+
+                                        MainTab.CUSTOMERS -> {
+                                            CustomersScreen(
+                                                workspace = workspace,
+                                                onCheckCanAddCustomer = { viewModel.canStartNewCustomer() },
+                                                onSaveCustomer = { cust -> viewModel.saveCustomer(cust) },
+                                                onDeleteCustomer = { cust -> viewModel.deleteCustomer(cust.id) },
+                                                onCreateInvoiceForCustomer = { cust ->
+                                                    openNewInvoiceChecked(prefillCustomer = cust)
+                                                },
+                                                onPreviewInvoice = { inv -> activeOverlay = ActiveOverlay.PdfPreview(inv.id) }
+                                            )
+                                        }
+
+                                        MainTab.SETTINGS -> {
+                                            SettingsScreen(
+                                                workspace = workspace,
+                                                userEmail = userEmail,
+                                                isUsingDefaultLocalPassword = isUsingDefaultSeedPwd,
+                                                onSaveProfile = { profile -> viewModel.saveBusinessProfile(profile) },
+                                                onSaveTaxPreset = { preset -> viewModel.saveTaxPreset(preset) },
+                                                onDeleteTaxPreset = { id -> viewModel.deleteTaxPreset(id) },
+                                                onChangeLocalPassword = { currentPwd, newPwd, onResult ->
+                                                    val localUid = (sessionMode as? SessionMode.LocalAccount)?.userId
+                                                    if (localUid == null) {
+                                                        onResult("Not signed into a local account")
+                                                    } else {
+                                                        scope.launch {
+                                                            val res = withContext(Dispatchers.Default) {
+                                                                localCredentialManager.changePassword(
+                                                                    localUid,
+                                                                    currentPwd,
+                                                                    newPwd
+                                                                )
+                                                            }
+                                                            when (res) {
+                                                                is LocalAuthResult.Success -> {
+                                                                    isUsingDefaultSeedPwd = false
+                                                                    viewModel.showMessage("Local password updated")
+                                                                    onResult(null)
+                                                                }
+                                                                is LocalAuthResult.Error -> {
+                                                                    onResult(res.message)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onConnectGoogle = ::launchGoogleUpgrade,
+                                                onOpenAuth = onRequestAuthScreen,
+                                                onResetGuestData = { viewModel.clearLocalWorkspace() },
+                                                onSignOut = {
+                                                    when (sessionMode) {
+                                                        is SessionMode.GoogleCloud -> {
+                                                            signOutUser(credentialManager, scope)
+                                                            onRequestAuthScreen()
+                                                        }
+                                                        is SessionMode.LocalAccount,
+                                                        SessionMode.GuestLocal,
+                                                        SessionMode.Unauthenticated -> {
+                                                            onRequestAuthScreen()
+                                                        }
+                                                    }
+                                                },
+                                                onMessage = { viewModel.showMessage(it) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showNewRecurringDialog) {
+                        RecurringEditorDialog(
+                            workspace = workspace,
+                            existing = null,
+                            onDismiss = { showNewRecurringDialog = false },
+                            onSave = { schedule ->
+                                viewModel.saveRecurringSchedule(schedule) {
+                                    showNewRecurringDialog = false
+                                }
+                            }
+                        )
+                    }
+
+                    editingRecurring?.let { rec ->
+                        RecurringEditorDialog(
+                            workspace = workspace,
+                            existing = rec,
+                            onDismiss = { editingRecurring = null },
+                            onSave = { schedule ->
+                                viewModel.saveRecurringSchedule(schedule) {
+                                    editingRecurring = null
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    capPrompt?.let { capType ->
+        CapLimitUpgradeDialog(
+            capType = capType,
+            onDismiss = { viewModel.dismissCapPrompt() },
+            onSignInWithGoogle = {
+                viewModel.dismissCapPrompt()
+                launchGoogleUpgrade()
+            },
+            onOpenAuthScreen = {
+                viewModel.dismissCapPrompt()
+                onRequestAuthScreen()
+            }
+        )
+    }
+}
+
+@Composable
+private fun CapLimitUpgradeDialog(
+    capType: CapLimitType,
+    onDismiss: () -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    onOpenAuthScreen: () -> Unit
+) {
+    val (title, body) = when (capType) {
+        CapLimitType.INVOICE_LIMIT ->
+            "Guest Invoice Limit Reached (${WorkspaceAccessPolicy.GUEST_MAX_INVOICES}/${WorkspaceAccessPolicy.GUEST_MAX_INVOICES})" to
+                "You can still view, edit, and export PDFs for your existing guest invoices. Sign in with a User ID & Password or Google account for unlimited invoices (guest bills stay separate from your Google cloud account)."
+        CapLimitType.CUSTOMER_LIMIT ->
+            "Guest Customer Limit Reached (${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS}/${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS})" to
+                "Guest Mode allows saving up to ${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS} customers. Sign in with a User ID & Password or Google account to save unlimited clients."
+        CapLimitType.RECURRING_LOCKED ->
+            "Recurring Billing Requires Sign-In" to
+                "Automated recurring billing schedules and due-date notifications unlock when signed in with a User ID & Password or Google account."
+        CapLimitType.CLOUD_SYNC_LOCKED ->
+            "Cloud Sync Requires Google Sign-In" to
+                "Sign in with Google to back up your GST invoices, customers, and business branding across multiple devices."
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            Button(
+                onClick = onSignInWithGoogle,
+                modifier = Modifier.testTag("cap_dialog_google_btn")
+            ) {
+                Text("Google Cloud Sync")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = onOpenAuthScreen,
+                    modifier = Modifier.testTag("cap_dialog_userid_btn")
+                ) {
+                    Text("User ID Login")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Not Now")
+                }
+            }
+        }
+    )
+}

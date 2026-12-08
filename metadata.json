@@ -1,0 +1,6 @@
+{
+  "name": "MAS BillCraft GST",
+  "description": "GST invoice generator with automatic CGST/SGST tax and words calculation, exact-match A4 PDF export, customer directory, revenue analytics, recurring reminders, and offline-first cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
