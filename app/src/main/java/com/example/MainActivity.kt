@@ -78,6 +78,10 @@ import com.example.data.InvoiceStatus
 import com.example.data.LocalBillingStore
 import com.example.data.RecurringSchedule
 import com.example.data.WorkspaceAccessPolicy
+import com.example.domain.AppUpdateChecker
+import com.example.domain.AppUpdatePreferences
+import com.example.domain.AppUpdateUiState
+import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.DashboardScreen
@@ -269,6 +273,65 @@ private fun BillingWorkspaceShell(
     var activeOverlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
     var editingRecurring by remember { mutableStateOf<RecurringSchedule?>(null) }
     var showNewRecurringDialog by remember { mutableStateOf(false) }
+
+    val updatePrefs = remember(context) { AppUpdatePreferences(context) }
+    var updateManifestUrl by remember(updatePrefs) {
+        mutableStateOf(updatePrefs.getManifestUrl(BuildConfig.APP_UPDATE_MANIFEST_URL))
+    }
+    var updateUiState by remember { mutableStateOf<AppUpdateUiState>(AppUpdateUiState.Idle) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    fun runUpdateCheck(isManual: Boolean, overrideUrl: String? = null) {
+        val targetUrl = (overrideUrl ?: updateManifestUrl).trim()
+        if (targetUrl.isBlank()) {
+            if (isManual) {
+                updateUiState = AppUpdateUiState.Unavailable(
+                    reason = "Set your official website HTTPS URL above to check for updates.",
+                    isUnconfigured = true
+                )
+                viewModel.showMessage("Enter your official website URL to check for updates")
+            }
+            return
+        }
+        scope.launch {
+            updateUiState = AppUpdateUiState.Checking
+            val result = AppUpdateChecker.checkForUpdate(
+                manifestUrl = targetUrl,
+                installedVersionCode = BuildConfig.VERSION_CODE,
+                installedVersionName = BuildConfig.VERSION_NAME
+            )
+            updateUiState = result
+            val now = System.currentTimeMillis()
+            if (result is AppUpdateUiState.UpToDate || result is AppUpdateUiState.UpdateAvailable) {
+                updatePrefs.recordChecked(now)
+            }
+            when (result) {
+                is AppUpdateUiState.UpdateAvailable -> {
+                    val snoozed = !isManual && updatePrefs.isVersionSnoozed(result.manifest.latestVersionCode, now)
+                    if (!snoozed) {
+                        showUpdateDialog = true
+                    }
+                }
+                is AppUpdateUiState.UpToDate -> {
+                    if (isManual) {
+                        viewModel.showMessage("You're up to date (v${BuildConfig.VERSION_NAME})")
+                    }
+                }
+                is AppUpdateUiState.Unavailable -> {
+                    if (isManual) {
+                        viewModel.showMessage(result.reason)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(updateManifestUrl) {
+        if (updateManifestUrl.isNotBlank() && updatePrefs.shouldRunAutoCheck()) {
+            runUpdateCheck(isManual = false)
+        }
+    }
 
     var isUsingDefaultSeedPwd by remember(sessionMode) {
         mutableStateOf(
@@ -634,7 +697,23 @@ private fun BillingWorkspaceShell(
                                                         }
                                                     }
                                                 },
-                                                onMessage = { viewModel.showMessage(it) }
+                                                onMessage = { viewModel.showMessage(it) },
+                                                updateUiState = updateUiState,
+                                                updateManifestUrl = updateManifestUrl,
+                                                onSaveUpdateManifestUrl = { newUrl ->
+                                                    updatePrefs.setCustomManifestUrl(newUrl)
+                                                    updateManifestUrl = updatePrefs.getManifestUrl(BuildConfig.APP_UPDATE_MANIFEST_URL)
+                                                },
+                                                onCheckForUpdates = {
+                                                    val latestUrl = updatePrefs.getManifestUrl(BuildConfig.APP_UPDATE_MANIFEST_URL)
+                                                    updateManifestUrl = latestUrl
+                                                    runUpdateCheck(isManual = true, overrideUrl = latestUrl)
+                                                },
+                                                onOpenAvailableUpdate = {
+                                                    if (updateUiState is AppUpdateUiState.UpdateAvailable) {
+                                                        showUpdateDialog = true
+                                                    }
+                                                }
                                             )
                                         }
                                     }
@@ -684,6 +763,25 @@ private fun BillingWorkspaceShell(
             onOpenAuthScreen = {
                 viewModel.dismissCapPrompt()
                 onRequestAuthScreen()
+            }
+        )
+    }
+
+    val availableUpdate = (updateUiState as? AppUpdateUiState.UpdateAvailable)?.manifest
+    if (showUpdateDialog && availableUpdate != null) {
+        AppUpdateAvailableDialog(
+            installedVersionName = BuildConfig.VERSION_NAME,
+            manifest = availableUpdate,
+            onUpdateNow = {
+                showUpdateDialog = false
+                val opened = AppUpdateChecker.openVerifiedDownloadUrl(context, availableUpdate.downloadUrl)
+                if (!opened) {
+                    viewModel.showMessage("Could not open browser for update download.")
+                }
+            },
+            onLater = {
+                updatePrefs.snoozeVersion(availableUpdate.latestVersionCode)
+                showUpdateDialog = false
             }
         )
     }

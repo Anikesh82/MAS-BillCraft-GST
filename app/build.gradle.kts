@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.masbillcraft.qwxzkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
+    buildConfigField("String", "APP_UPDATE_MANIFEST_URL", "\"\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   BusinessProfile,
   ClientRef,
@@ -20,7 +21,7 @@ import { DashboardView } from '@/components/DashboardView';
 import { HistoryView } from '@/components/HistoryView';
 import { ClientsView } from '@/components/ClientsView';
 import { ProfileView } from '@/components/ProfileView';
-import { DownloadAppView } from '@/components/DownloadAppView';
+import { MobileAppPromptModal } from '@/components/MobileAppPromptModal';
 import {
   Building2,
   FilePlus2,
@@ -30,7 +31,7 @@ import {
   Users,
 } from 'lucide-react';
 
-type TabKey = 'create' | 'dashboard' | 'history' | 'clients' | 'profile' | 'download';
+type TabKey = 'create' | 'dashboard' | 'history' | 'clients' | 'profile';
 
 export default function BillCraftWebWorkspace() {
   const [mounted, setMounted] = useState(false);
@@ -311,7 +312,6 @@ export default function BillCraftWebWorkspace() {
       badge: state.clients.length,
     },
     { key: 'profile', label: 'Profile', icon: <Building2 className="w-3.5 h-3.5" /> },
-    { key: 'download', label: 'Android App', icon: <Smartphone className="w-3.5 h-3.5" /> },
   ];
 
   const nextBillNo = buildBillNumber(state.profile, draft.isNonGst);
@@ -371,6 +371,13 @@ export default function BillCraftWebWorkspace() {
                 </button>
               );
             })}
+            <Link
+              href="/download"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap text-ink-700 hover:text-ink-950 hover:bg-paper-200/70 transition"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Android App</span>
+            </Link>
           </nav>
         </div>
       </header>
@@ -436,11 +443,10 @@ export default function BillCraftWebWorkspace() {
             onImportState={handleImportState}
           />
         )}
-
-        {activeTab === 'download' && (
-          <DownloadAppView onStartWebBilling={() => setActiveTab('create')} />
-        )}
       </main>
+
+      {/* Phone-only Android App Download Prompt */}
+      <MobileAppPromptModal />
 
       {/* Toast Notification */}
       {toast && (

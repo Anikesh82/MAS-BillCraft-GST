@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -46,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,9 +79,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.BusinessProfile
 import com.example.data.DefaultBillingConfig
 import com.example.data.TaxPreset
+import com.example.domain.AppUpdateChecker
+import com.example.domain.AppUpdateUiState
 import com.example.domain.CurrencyCatalog
 import com.example.domain.InvoiceNumbering
 import com.example.domain.InvoiceTemplate
@@ -107,7 +112,12 @@ fun SettingsScreen(
     onOpenAuth: () -> Unit,
     onResetGuestData: () -> Unit,
     onSignOut: () -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    updateUiState: AppUpdateUiState = AppUpdateUiState.Idle,
+    updateManifestUrl: String = "",
+    onSaveUpdateManifestUrl: (String) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onOpenAvailableUpdate: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -997,6 +1007,128 @@ fun SettingsScreen(
                                 Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Sign Out of Local Account")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. App Version & Online Update Check
+            item {
+                var editableFeedUrl by remember(updateManifestUrl) { mutableStateOf(updateManifestUrl) }
+                val isChecking = updateUiState is AppUpdateUiState.Checking
+                val availableManifest = (updateUiState as? AppUpdateUiState.UpdateAvailable)?.manifest
+
+                SettingsCard(title = "App Version & Updates") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "MAS BillCraft GST v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "Build ${BuildConfig.VERSION_CODE} • Checks use < 1 KB",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            color = if (availableManifest != null) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = when (updateUiState) {
+                                    AppUpdateUiState.Checking -> "Checking..."
+                                    is AppUpdateUiState.UpdateAvailable -> "v${updateUiState.manifest.latestVersionName} Ready"
+                                    is AppUpdateUiState.UpToDate -> "Up to date"
+                                    else -> "v${BuildConfig.VERSION_NAME}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (availableManifest != null) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = editableFeedUrl,
+                        onValueChange = { editableFeedUrl = it },
+                        label = { Text("Official Website or version.json HTTPS URL") },
+                        placeholder = { Text("https://your-site.onrender.com/downloads/version.json") },
+                        supportingText = {
+                            Text("Paste your deployed website URL to receive automatic New Version popups.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_update_url_input")
+                    )
+
+                    if (updateUiState is AppUpdateUiState.Unavailable) {
+                        Text(
+                            text = updateUiState.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val trimmed = editableFeedUrl.trim()
+                                if (trimmed.isNotEmpty() && !AppUpdateChecker.isValidHttpsUrl(trimmed)) {
+                                    onMessage("Please enter a valid https:// website URL")
+                                } else {
+                                    onSaveUpdateManifestUrl(trimmed)
+                                    onCheckForUpdates()
+                                }
+                            },
+                            enabled = !isChecking,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_check_updates_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            if (isChecking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Checking...")
+                            } else {
+                                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Check for Updates")
+                            }
+                        }
+
+                        if (availableManifest != null) {
+                            Button(
+                                onClick = onOpenAvailableUpdate,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_view_update_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("View v${availableManifest.latestVersionName}")
                             }
                         }
                     }

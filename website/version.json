@@ -1,0 +1,13 @@
+{
+  "latestVersionCode": 2,
+  "latestVersionName": "1.1",
+  "releaseDate": "2026-12-10",
+  "apkSizeLabel": "~25 MB",
+  "downloadUrl": "https://example.com/MAS-BillCraft-GST.apk",
+  "releaseNotes": [
+    "Non-GST (Without Tax) billing mode across all 3 A4 PDF templates",
+    "Independent Non-GST numbering series (BILL-0001) separate from GST invoices",
+    "Smart Delete with latest number reuse and GST Void (Cancelled) status",
+    "Built-in online update checker (< 1 KB) with optional Update Now / Later popup"
+  ]
+}
