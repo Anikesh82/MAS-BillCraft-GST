@@ -24,14 +24,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.Invoice
 import com.example.data.InvoiceStatus
 import com.example.data.SyncMetadata
 import com.example.domain.MoneyFormatter
@@ -151,6 +156,7 @@ fun InvoiceStatusBadge(
         InvoiceStatus.PAID -> Triple("Paid", StatusPaidGreen, StatusPaidBg)
         InvoiceStatus.PENDING -> Triple("Pending", StatusPendingAmber, StatusPendingBg)
         InvoiceStatus.OVERDUE -> Triple("Overdue", StatusOverdueRed, StatusOverdueBg)
+        InvoiceStatus.VOID -> Triple("Void", StatusOfflineSlate, StatusOfflineBg)
     }
 
     Surface(
@@ -166,6 +172,125 @@ fun InvoiceStatusBadge(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
+}
+
+@Composable
+fun NonGstBadge(
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.testTag("non_gst_badge")
+    ) {
+        Text(
+            text = "Non-GST",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun SmartDeleteInvoiceDialog(
+    invoice: Invoice,
+    isLatestInSeries: Boolean,
+    onDismiss: () -> Unit,
+    onDeleteAndReuseNumber: () -> Unit,
+    onDeleteKeepSequence: () -> Unit,
+    onMarkVoid: (() -> Unit)? = null
+) {
+    val billKind = if (invoice.isNonGst) "Non-GST bill" else "GST invoice"
+    val canVoid = !invoice.isNonGst && invoice.effectiveStatus() != InvoiceStatus.VOID && onMarkVoid != null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete ${invoice.invoiceNumber}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isLatestInSeries) {
+                        "This is the most recent $billKind in its numbering series. Choose whether to reuse ${invoice.invoiceNumber} for your next bill or keep the sequence moving forward."
+                    } else {
+                        "A newer bill already exists in this series, so deleting ${invoice.invoiceNumber} will keep the next number unchanged to prevent duplicates." +
+                            if (canVoid) " For GST audit records, marking it as Void is recommended instead." else ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isLatestInSeries) {
+                    Button(
+                        onClick = onDeleteAndReuseNumber,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_delete_reuse_btn"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Delete & Reuse ${invoice.invoiceNumber}")
+                    }
+                    OutlinedButton(
+                        onClick = onDeleteKeepSequence,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_delete_keep_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Delete & Keep Next Number")
+                    }
+                    if (canVoid) {
+                        OutlinedButton(
+                            onClick = { onMarkVoid?.invoke() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("confirm_mark_void_btn"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Mark as Void (Keep GST Record)")
+                        }
+                    }
+                } else {
+                    if (canVoid) {
+                        Button(
+                            onClick = { onMarkVoid?.invoke() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("confirm_mark_void_btn"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Mark as Void (Recommended)")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDeleteKeepSequence,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_delete_keep_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Delete Permanently")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("cancel_delete_invoice_btn")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

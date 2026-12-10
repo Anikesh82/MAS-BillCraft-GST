@@ -46,6 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -118,8 +121,14 @@ fun InvoiceEditorScreen(
         }
     }
 
+    var isNonGst by remember {
+        mutableStateOf(existingInvoice?.isNonGst ?: false)
+    }
+    var hasManualInvoiceNumber by remember {
+        mutableStateOf(isEditing)
+    }
     var invoiceNumber by remember {
-        mutableStateOf(existingInvoice?.invoiceNumber ?: workspace.nextFormattedInvoiceNumber())
+        mutableStateOf(existingInvoice?.invoiceNumber ?: workspace.nextFormattedInvoiceNumber(isNonGst))
     }
     var issueDateMillis by remember {
         mutableLongStateOf(existingInvoice?.issueDateMillis ?: System.currentTimeMillis())
@@ -251,26 +260,29 @@ fun InvoiceEditorScreen(
     // Live calculation
     val tax1Rate = tax1RateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
     val tax2Rate = tax2RateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 0.0
-    val calc = remember(lineItems.toList(), tax1Rate, tax2Rate, useDualTax, currencyCode) {
+    val effectiveTax1Rate = if (isNonGst) 0.0 else tax1Rate
+    val effectiveTax2Rate = if (isNonGst) 0.0 else tax2Rate
+    val effectiveUseDualTax = if (isNonGst) false else useDualTax
+    val calc = remember(lineItems.toList(), effectiveTax1Rate, effectiveTax2Rate, effectiveUseDualTax, currencyCode) {
         GstTaxCalculator.calculate(
             lineAmounts = lineItems.map { it.amount },
-            tax1Rate = tax1Rate,
-            tax2Rate = tax2Rate,
-            useDualTax = useDualTax,
+            tax1Rate = effectiveTax1Rate,
+            tax2Rate = effectiveTax2Rate,
+            useDualTax = effectiveUseDualTax,
             currencyCode = currencyCode
         )
     }
 
-    val gstError = ValidationUtils.validateGstin(customerGst, required = false)
+    val gstError = if (isNonGst) null else ValidationUtils.validateGstin(customerGst, required = false)
     val panError = ValidationUtils.validatePan(customerPan, required = false)
     val phoneError = ValidationUtils.validatePhone(customerPhone, required = false)
     val emailError = ValidationUtils.validateEmail(customerEmail, required = false)
-    val tax1Error = ValidationUtils.validateTaxRate(tax1RateText)
-    val tax2Error = if (useDualTax) ValidationUtils.validateTaxRate(tax2RateText) else null
+    val tax1Error = if (isNonGst) null else ValidationUtils.validateTaxRate(tax1RateText)
+    val tax2Error = if (!isNonGst && useDualTax) ValidationUtils.validateTaxRate(tax2RateText) else null
 
     fun attemptSave(openPdfAfterSave: Boolean) {
         if (invoiceNumber.isBlank()) {
-            validationBanner = "Invoice number is required."
+            validationBanner = if (isNonGst) "Bill number is required." else "Invoice number is required."
             return
         }
         if (customerName.isBlank()) {
@@ -318,9 +330,9 @@ fun InvoiceEditorScreen(
         }
         val finalCalc = GstTaxCalculator.calculate(
             lineAmounts = parsedItems.map { it.amount },
-            tax1Rate = tax1Rate,
-            tax2Rate = tax2Rate,
-            useDualTax = useDualTax,
+            tax1Rate = effectiveTax1Rate,
+            tax2Rate = effectiveTax2Rate,
+            useDualTax = effectiveUseDualTax,
             currencyCode = currencyCode
         )
         val parsedTerms = termsText.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(15)
@@ -329,6 +341,7 @@ fun InvoiceEditorScreen(
             id = existingInvoice?.id.orEmpty(),
             userId = existingInvoice?.userId.orEmpty(),
             invoiceNumber = invoiceNumber.trim(),
+            isNonGst = isNonGst,
             issueDateMillis = issueDateMillis,
             dueDateMillis = dueDateMillis,
             status = status.name,
@@ -338,11 +351,11 @@ fun InvoiceEditorScreen(
             customerRegisteredAddress = customerRegAddress.trim(),
             customerShippingAddress = if (sameAsRegistered) customerRegAddress.trim() else customerShipAddress.trim(),
             customerPan = customerPan.trim().uppercase(),
-            customerGst = customerGst.trim().uppercase(),
+            customerGst = if (isNonGst) "" else customerGst.trim().uppercase(),
             customerPhone = customerPhone.trim(),
             customerEmail = customerEmail.trim(),
             businessName = existingInvoice?.businessName?.ifBlank { null } ?: profile.businessName.ifBlank { "My Business" },
-            businessGst = existingInvoice?.businessGst?.ifBlank { null } ?: profile.gstNumber,
+            businessGst = if (isNonGst) "" else (existingInvoice?.businessGst?.ifBlank { null } ?: profile.gstNumber),
             businessAddress = existingInvoice?.businessAddress?.ifBlank { null } ?: profile.address,
             businessEmail = existingInvoice?.businessEmail?.ifBlank { null } ?: profile.email,
             businessPhones = existingInvoice?.businessPhones?.ifBlank { null } ?: profile.formattedPhones(),
@@ -351,13 +364,13 @@ fun InvoiceEditorScreen(
             signatoryLabel = existingInvoice?.signatoryLabel?.ifBlank { null } ?: profile.signatoryLabel.ifBlank { "Authorised Signature" },
             items = parsedItems,
             subtotal = finalCalc.subtotal,
-            tax1Label = tax1Label.trim().ifBlank { "CGST" },
-            tax1Rate = tax1Rate,
+            tax1Label = if (isNonGst) "" else tax1Label.trim().ifBlank { "CGST" },
+            tax1Rate = effectiveTax1Rate,
             tax1Amount = finalCalc.tax1Amount,
-            tax2Label = if (useDualTax) tax2Label.trim().ifBlank { "SGST" } else "",
-            tax2Rate = if (useDualTax) tax2Rate else 0.0,
+            tax2Label = if (!isNonGst && useDualTax) tax2Label.trim().ifBlank { "SGST" } else "",
+            tax2Rate = if (!isNonGst && useDualTax) tax2Rate else 0.0,
             tax2Amount = finalCalc.tax2Amount,
-            useDualTax = useDualTax,
+            useDualTax = effectiveUseDualTax,
             grandTotal = finalCalc.grandTotal,
             amountInWords = finalCalc.amountInWords,
             terms = parsedTerms
@@ -368,7 +381,16 @@ fun InvoiceEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (isEditing) "Edit GST Invoice" else "New GST Invoice") },
+                title = {
+                    Text(
+                        when {
+                            isEditing && isNonGst -> "Edit Non-GST Bill"
+                            isEditing -> "Edit GST Invoice"
+                            isNonGst -> "New Non-GST Bill"
+                            else -> "New GST Invoice"
+                        }
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_btn")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -442,13 +464,63 @@ fun InvoiceEditorScreen(
                     }
                 }
 
+                // 0. Billing Mode Selector (GST Invoice vs Without GST)
+                item {
+                    EditorSectionCard(title = "Bill Type & Numbering Series") {
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = !isNonGst,
+                                onClick = {
+                                    if (isNonGst) {
+                                        isNonGst = false
+                                        if (!isEditing && !hasManualInvoiceNumber) {
+                                            invoiceNumber = workspace.nextFormattedInvoiceNumber(isNonGst = false)
+                                        }
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                modifier = Modifier.testTag("bill_mode_gst")
+                            ) {
+                                Text("GST Invoice")
+                            }
+                            SegmentedButton(
+                                selected = isNonGst,
+                                onClick = {
+                                    if (!isNonGst) {
+                                        isNonGst = true
+                                        if (!isEditing && !hasManualInvoiceNumber) {
+                                            invoiceNumber = workspace.nextFormattedInvoiceNumber(isNonGst = true)
+                                        }
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                modifier = Modifier.testTag("bill_mode_non_gst")
+                            ) {
+                                Text("Without GST")
+                            }
+                        }
+                        Text(
+                            text = if (isNonGst) {
+                                "Hides GSTIN and all tax rows on the PDF. Uses a separate ${profile.nonGstPrefix.ifBlank { "BILL" }} sequence so GST numbering stays intact."
+                            } else {
+                                "Standard tax invoice with GSTIN, CGST/SGST or IGST rows, and your ${profile.invoicePrefix.ifBlank { "INV" }} sequence."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 // 1. Invoice Metadata Card
                 item {
-                    EditorSectionCard(title = "Invoice Details") {
+                    EditorSectionCard(title = if (isNonGst) "Bill Details" else "Invoice Details") {
                         OutlinedTextField(
                             value = invoiceNumber,
-                            onValueChange = { invoiceNumber = it },
-                            label = { Text("Invoice Number *") },
+                            onValueChange = {
+                                invoiceNumber = it
+                                hasManualInvoiceNumber = true
+                            },
+                            label = { Text(if (isNonGst) "Bill Number *" else "Invoice Number *") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -578,26 +650,28 @@ fun InvoiceEditorScreen(
                                     .weight(1f)
                                     .testTag("client_pan_input")
                             )
-                            OutlinedTextField(
-                                value = customerGst,
-                                onValueChange = { customerGst = it.uppercase().take(15) },
-                                label = { Text("G.S.T. NO.") },
-                                placeholder = { Text("27AAAAA0000A1Z5") },
-                                isError = gstError != null,
-                                supportingText = {
-                                    when {
-                                        gstError != null -> Text(gstError)
-                                        customerGst.length >= 2 -> ValidationUtils.stateNameFromGstin(customerGst)?.let {
-                                            Text("State: $it")
+                            if (!isNonGst) {
+                                OutlinedTextField(
+                                    value = customerGst,
+                                    onValueChange = { customerGst = it.uppercase().take(15) },
+                                    label = { Text("G.S.T. NO.") },
+                                    placeholder = { Text("27AAAAA0000A1Z5") },
+                                    isError = gstError != null,
+                                    supportingText = {
+                                        when {
+                                            gstError != null -> Text(gstError)
+                                            customerGst.length >= 2 -> ValidationUtils.stateNameFromGstin(customerGst)?.let {
+                                                Text("State: $it")
+                                            }
                                         }
-                                    }
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                                modifier = Modifier
-                                    .weight(1.25f)
-                                    .testTag("client_gst_input")
-                            )
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .testTag("client_gst_input")
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -744,102 +818,104 @@ fun InvoiceEditorScreen(
                     }
                 }
 
-                // 4. GST & Regional Tax Configuration Card
-                item {
-                    EditorSectionCard(title = "GST & Regional Tax Rates") {
-                        Text(
-                            text = "Quick Presets",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(workspace.allTaxPresets, key = { it.id }) { preset ->
-                                val isSelected = useDualTax == preset.useDualTax &&
-                                    tax1Label.equals(preset.tax1Label, ignoreCase = true) &&
-                                    tax1Rate == preset.tax1Rate &&
-                                    (!useDualTax || (tax2Label.equals(preset.tax2Label, ignoreCase = true) && tax2Rate == preset.tax2Rate))
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        useDualTax = preset.useDualTax
-                                        tax1Label = preset.tax1Label
-                                        tax1RateText = MoneyFormatter.formatTableValue(preset.tax1Rate)
-                                        tax2Label = preset.tax2Label
-                                        tax2RateText = MoneyFormatter.formatTableValue(preset.tax2Rate)
-                                    },
-                                    label = { Text(preset.name) },
-                                    modifier = Modifier.testTag("tax_preset_${preset.id}")
+                // 4. GST & Regional Tax Configuration Card (hidden in Without GST mode)
+                if (!isNonGst) {
+                    item {
+                        EditorSectionCard(title = "GST & Regional Tax Rates") {
+                            Text(
+                                text = "Quick Presets",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(workspace.allTaxPresets, key = { it.id }) { preset ->
+                                    val isSelected = useDualTax == preset.useDualTax &&
+                                        tax1Label.equals(preset.tax1Label, ignoreCase = true) &&
+                                        tax1Rate == preset.tax1Rate &&
+                                        (!useDualTax || (tax2Label.equals(preset.tax2Label, ignoreCase = true) && tax2Rate == preset.tax2Rate))
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            useDualTax = preset.useDualTax
+                                            tax1Label = preset.tax1Label
+                                            tax1RateText = MoneyFormatter.formatTableValue(preset.tax1Rate)
+                                            tax2Label = preset.tax2Label
+                                            tax2RateText = MoneyFormatter.formatTableValue(preset.tax2Rate)
+                                        },
+                                        label = { Text(preset.name) },
+                                        modifier = Modifier.testTag("tax_preset_${preset.id}")
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Split into 2 Separate Tax Lines", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "Recommended for Indian local GST (CGST + SGST)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = useDualTax,
+                                    onCheckedChange = { useDualTax = it },
+                                    modifier = Modifier.testTag("dual_tax_switch")
                                 )
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Split into 2 Separate Tax Lines", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "Recommended for Indian local GST (CGST + SGST)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = useDualTax,
-                                onCheckedChange = { useDualTax = it },
-                                modifier = Modifier.testTag("dual_tax_switch")
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = tax1Label,
-                                onValueChange = { tax1Label = it.take(24) },
-                                label = { Text("Tax Line 1 Label") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = tax1RateText,
-                                onValueChange = { tax1RateText = it },
-                                label = { Text("Rate (%)") },
-                                isError = tax1Error != null,
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier
-                                    .weight(0.8f)
-                                    .testTag("tax1_rate_input")
-                            )
-                        }
-
-                        if (useDualTax) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedTextField(
-                                    value = tax2Label,
-                                    onValueChange = { tax2Label = it.take(24) },
-                                    label = { Text("Tax Line 2 Label") },
+                                    value = tax1Label,
+                                    onValueChange = { tax1Label = it.take(24) },
+                                    label = { Text("Tax Line 1 Label") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OutlinedTextField(
-                                    value = tax2RateText,
-                                    onValueChange = { tax2RateText = it },
+                                    value = tax1RateText,
+                                    onValueChange = { tax1RateText = it },
                                     label = { Text("Rate (%)") },
-                                    isError = tax2Error != null,
+                                    isError = tax1Error != null,
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier
                                         .weight(0.8f)
-                                        .testTag("tax2_rate_input")
+                                        .testTag("tax1_rate_input")
                                 )
+                            }
+
+                            if (useDualTax) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = tax2Label,
+                                        onValueChange = { tax2Label = it.take(24) },
+                                        label = { Text("Tax Line 2 Label") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = tax2RateText,
+                                        onValueChange = { tax2RateText = it },
+                                        label = { Text("Rate (%)") },
+                                        isError = tax2Error != null,
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier
+                                            .weight(0.8f)
+                                            .testTag("tax2_rate_input")
+                                    )
+                                }
                             }
                         }
                     }
@@ -859,20 +935,22 @@ fun InvoiceEditorScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Live Invoice Summary",
+                                text = if (isNonGst) "Live Bill Summary (Without GST)" else "Live Invoice Summary",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             SummaryLineRow("Subtotal (Total)", MoneyFormatter.formatCurrency(calc.subtotal, currencyCode))
-                            SummaryLineRow(
-                                "${tax1Label.ifBlank { "CGST" }} @ ${MoneyFormatter.formatRate(tax1Rate)}",
-                                MoneyFormatter.formatCurrency(calc.tax1Amount, currencyCode)
-                            )
-                            if (useDualTax) {
+                            if (!isNonGst) {
                                 SummaryLineRow(
-                                    "${tax2Label.ifBlank { "SGST" }} @ ${MoneyFormatter.formatRate(tax2Rate)}",
-                                    MoneyFormatter.formatCurrency(calc.tax2Amount, currencyCode)
+                                    "${tax1Label.ifBlank { "CGST" }} @ ${MoneyFormatter.formatRate(tax1Rate)}",
+                                    MoneyFormatter.formatCurrency(calc.tax1Amount, currencyCode)
                                 )
+                                if (useDualTax) {
+                                    SummaryLineRow(
+                                        "${tax2Label.ifBlank { "SGST" }} @ ${MoneyFormatter.formatRate(tax2Rate)}",
+                                        MoneyFormatter.formatCurrency(calc.tax2Amount, currencyCode)
+                                    )
+                                }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(
@@ -881,7 +959,7 @@ fun InvoiceEditorScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Total Inclusive of Tax",
+                                    text = if (isNonGst) "Total Amount" else "Total Inclusive of Tax",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )

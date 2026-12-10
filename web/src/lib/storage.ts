@@ -16,6 +16,8 @@ export function createDefaultProfile(): BusinessProfile {
     invPrefix: 'INV',
     invYear: String(new Date().getFullYear()),
     nextSeq: 1,
+    nonGstPrefix: 'BILL',
+    nextNonGstSeq: 1,
     seqPad: 4,
     defaultCurrency: 'INR',
     defaultTax1Label: 'CGST',
@@ -67,10 +69,16 @@ export function loadWebAppState(): WebAppState {
     if (!Array.isArray(mergedProfile.terms) || mergedProfile.terms.length === 0) {
       mergedProfile.terms = [...DEFAULT_TERMS];
     }
+    const normalizedBills: InvoiceRecord[] = Array.isArray(parsed.bills)
+      ? parsed.bills.map((b) => ({
+          ...b,
+          isNonGst: Boolean(b.isNonGst),
+        }))
+      : [];
     return {
       profile: mergedProfile,
       clients: Array.isArray(parsed.clients) ? parsed.clients : [],
-      bills: Array.isArray(parsed.bills) ? parsed.bills : [],
+      bills: normalizedBills,
     };
   } catch {
     return fallback;
@@ -100,6 +108,7 @@ export function downloadJsonBackup(state: WebAppState): void {
 export function exportBillsCsv(bills: InvoiceRecord[]): void {
   const headers = [
     'Invoice No',
+    'Bill Type',
     'Date',
     'Status',
     'Currency',
@@ -114,11 +123,12 @@ export function exportBillsCsv(bills: InvoiceRecord[]): void {
     const t = calculateBillTotals(b);
     return [
       b.invoiceNo,
+      b.isNonGst ? 'Non-GST' : 'GST',
       formatDateDMY(b.date),
       b.status,
       b.currencyCode,
       b.ref.accountName,
-      b.ref.gstNo || '',
+      b.isNonGst ? '' : b.ref.gstNo || '',
       t.subtotal.toFixed(2),
       t.tax1Amount.toFixed(2),
       t.tax2Amount.toFixed(2),

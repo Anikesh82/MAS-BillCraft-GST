@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.example.data.Invoice
+import com.example.data.InvoiceStatus
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -158,8 +159,10 @@ object InvoicePdfGenerator {
             canvas.drawRect(MARGIN_L, MARGIN_T, MARGIN_R, MARGIN_B, borderPaint)
 
             // --- 1. TOP HEADER ---
-            val gstDisplay = if (invoice.businessGst.isNotBlank()) "GST NO. ${invoice.businessGst}" else "TAX INVOICE"
-            canvas.drawText(gstDisplay, MARGIN_L + 6f, MARGIN_T + 15f, textBold9)
+            if (!invoice.isNonGst) {
+                val gstDisplay = if (invoice.businessGst.isNotBlank()) "GST NO. ${invoice.businessGst}" else "TAX INVOICE"
+                canvas.drawText(gstDisplay, MARGIN_L + 6f, MARGIN_T + 15f, textBold9)
+            }
 
             val dateStr = "DATE: ${dateFormatter.format(Date(invoice.issueDateMillis))}"
             val dateWidth = textBold9.measureText(dateStr)
@@ -245,7 +248,7 @@ object InvoicePdfGenerator {
 
             val taxIdLine = buildList {
                 if (invoice.customerPan.isNotBlank()) add("PAN - ${invoice.customerPan}")
-                if (invoice.customerGst.isNotBlank()) add("G.S.T. NO. \u2013 ${invoice.customerGst}")
+                if (!invoice.isNonGst && invoice.customerGst.isNotBlank()) add("G.S.T. NO. \u2013 ${invoice.customerGst}")
             }.joinToString(", ")
             if (taxIdLine.isNotBlank()) {
                 canvas.drawText(taxIdLine, MARGIN_L + 6f, custY, textBold10)
@@ -288,7 +291,11 @@ object InvoicePdfGenerator {
             val grandTotalRowH = 34f
             val taxRowH = 19f
             val subtotalRowH = 44f
-            val taxRowCount = if (invoice.useDualTax) 2 else 1
+            val taxRowCount = when {
+                invoice.isNonGst -> 0
+                invoice.useDualTax -> 2
+                else -> 1
+            }
             val summaryHeight = subtotalRowH + taxRowH * taxRowCount + grandTotalRowH
             val summaryTopY = termsTopY - summaryHeight
             val tableHeaderH = 26f
@@ -446,30 +453,32 @@ object InvoicePdfGenerator {
             )
             canvas.drawLine(COL_DESC_R, subtotalBottomY, MARGIN_R, subtotalBottomY, thinLinePaint)
 
-            // Tax Line 1 (e.g., CGST@9%)
+            // Tax lines (omitted completely for Non-GST bills)
             var taxCursorY = subtotalBottomY
-            val tax1Text = "${invoice.tax1Label.ifBlank { "CGST" }}@${MoneyFormatter.formatRate(invoice.tax1Rate)}"
-            canvas.drawText(tax1Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
-            canvas.drawText(
-                MoneyFormatter.formatTableValue(invoice.tax1Amount),
-                MARGIN_R - 6f,
-                taxCursorY + 13.5f,
-                cellRightPaint
-            )
-            taxCursorY += taxRowH
-            canvas.drawLine(COL_DESC_R, taxCursorY, MARGIN_R, taxCursorY, thinLinePaint)
-
-            // Tax Line 2 (e.g., SGST@9% on separate line)
-            if (invoice.useDualTax) {
-                val tax2Text = "${invoice.tax2Label.ifBlank { "SGST" }}@${MoneyFormatter.formatRate(invoice.tax2Rate)}"
-                canvas.drawText(tax2Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
+            if (!invoice.isNonGst) {
+                val tax1Text = "${invoice.tax1Label.ifBlank { "CGST" }}@${MoneyFormatter.formatRate(invoice.tax1Rate)}"
+                canvas.drawText(tax1Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
                 canvas.drawText(
-                    MoneyFormatter.formatTableValue(invoice.tax2Amount),
+                    MoneyFormatter.formatTableValue(invoice.tax1Amount),
                     MARGIN_R - 6f,
                     taxCursorY + 13.5f,
                     cellRightPaint
                 )
                 taxCursorY += taxRowH
+                canvas.drawLine(COL_DESC_R, taxCursorY, MARGIN_R, taxCursorY, thinLinePaint)
+
+                // Tax Line 2 (e.g., SGST@9% on separate line)
+                if (invoice.useDualTax) {
+                    val tax2Text = "${invoice.tax2Label.ifBlank { "SGST" }}@${MoneyFormatter.formatRate(invoice.tax2Rate)}"
+                    canvas.drawText(tax2Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
+                    canvas.drawText(
+                        MoneyFormatter.formatTableValue(invoice.tax2Amount),
+                        MARGIN_R - 6f,
+                        taxCursorY + 13.5f,
+                        cellRightPaint
+                    )
+                    taxCursorY += taxRowH
+                }
             }
 
             // Grand Total + Amount in Words row
@@ -493,7 +502,7 @@ object InvoicePdfGenerator {
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(
-                "Total Amount Inclusive of Tax",
+                if (invoice.isNonGst) "Total Amount" else "Total Amount Inclusive of Tax",
                 summaryLabelCenterX,
                 grandRowTopY + grandTotalRowH / 2f + 4f,
                 inclusivePaint
@@ -549,6 +558,19 @@ object InvoicePdfGenerator {
                     footerTopY + 24f,
                     footerPaint
                 )
+            }
+
+            if (invoice.parsedStatus() == InvoiceStatus.VOID) {
+                canvas.save()
+                canvas.rotate(-28f, PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f)
+                val voidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(48, 158, 42, 43)
+                    textSize = 54f
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("VOID / CANCELLED", PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f, voidPaint)
+                canvas.restore()
             }
 
             document.finishPage(page)

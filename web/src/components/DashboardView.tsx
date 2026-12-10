@@ -28,7 +28,10 @@ export function DashboardView({
   const [monthsRange, setMonthsRange] = useState<6 | 12>(6);
 
   const filteredBills = useMemo(
-    () => bills.filter((b) => (b.currencyCode || 'INR') === selectedCurrency),
+    () =>
+      bills.filter(
+        (b) => (b.currencyCode || 'INR') === selectedCurrency && b.status !== 'VOID'
+      ),
     [bills, selectedCurrency]
   );
 
@@ -226,6 +229,7 @@ export function DashboardView({
           <div className="divide-y divide-paper-200">
             {bills.slice(0, 6).map((bill) => {
               const t = calculateBillTotals(bill);
+              const isVoid = bill.status === 'VOID';
               return (
                 <button
                   key={bill.id}
@@ -234,7 +238,7 @@ export function DashboardView({
                   className="w-full px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-paper-50 transition text-left"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs font-semibold text-ink-950">
                         {bill.invoiceNo}
                       </span>
@@ -242,18 +246,29 @@ export function DashboardView({
                         className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                           bill.status === 'PAID'
                             ? 'bg-paper-200 text-ink-900'
-                            : 'bg-umber-100 text-umber-700'
+                            : isVoid
+                              ? 'bg-paper-200 text-ink-500'
+                              : 'bg-umber-100 text-umber-700'
                         }`}
                       >
                         {bill.status}
                       </span>
+                      {bill.isNonGst && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold uppercase bg-paper-100 text-ink-700 border border-paper-300">
+                          Non-GST
+                        </span>
+                      )}
                     </div>
                     <div className="text-sm text-ink-700 truncate mt-0.5">
                       {bill.ref.accountName || 'Unnamed Client'}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-sm font-semibold text-ink-950 tabular-nums">
+                    <div
+                      className={`text-sm font-semibold tabular-nums ${
+                        isVoid ? 'line-through text-ink-400' : 'text-ink-950'
+                      }`}
+                    >
                       {formatMoney(t.grandTotal, bill.currencyCode)}
                     </div>
                     <div className="text-xs text-ink-500">{formatDateDMY(bill.date)}</div>

@@ -81,6 +81,7 @@ import com.example.data.BusinessProfile
 import com.example.data.DefaultBillingConfig
 import com.example.data.TaxPreset
 import com.example.domain.CurrencyCatalog
+import com.example.domain.InvoiceNumbering
 import com.example.domain.InvoiceTemplate
 import com.example.domain.InvoiceTemplatePreferences
 import com.example.domain.LogoImageHelper
@@ -122,6 +123,8 @@ fun SettingsScreen(
     var supportEmail by remember(p.updatedAt) { mutableStateOf(p.supportEmail) }
     var invoicePrefix by remember(p.updatedAt) { mutableStateOf(p.invoicePrefix.ifBlank { "INV" }) }
     var nextInvoiceNumberText by remember(p.updatedAt) { mutableStateOf(p.nextInvoiceNumber.toString()) }
+    var nonGstPrefix by remember(p.updatedAt) { mutableStateOf(p.nonGstPrefix.ifBlank { "BILL" }) }
+    var nextNonGstNumberText by remember(p.updatedAt) { mutableStateOf(p.nextNonGstInvoiceNumber.toString()) }
     var defaultCurrency by remember(p.updatedAt) { mutableStateOf(p.defaultCurrency.ifBlank { "INR" }) }
     var useDualTax by remember(p.updatedAt) { mutableStateOf(p.useDualTax) }
     var tax1Label by remember(p.updatedAt) { mutableStateOf(p.defaultTax1Label.ifBlank { "CGST" }) }
@@ -240,6 +243,8 @@ fun SettingsScreen(
             supportEmail = supportEmail.trim(),
             invoicePrefix = invoicePrefix.trim().uppercase().ifBlank { "INV" }.take(16),
             nextInvoiceNumber = (nextInvoiceNumberText.toLongOrNull() ?: 1L).coerceIn(1L, 9_999_999L),
+            nonGstPrefix = nonGstPrefix.trim().uppercase().ifBlank { "BILL" }.take(16),
+            nextNonGstInvoiceNumber = (nextNonGstNumberText.toLongOrNull() ?: 1L).coerceIn(1L, 9_999_999L),
             defaultCurrency = defaultCurrency,
             defaultTax1Label = tax1Label.trim().ifBlank { "CGST" },
             defaultTax1Rate = tax1RateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 9.0,
@@ -509,18 +514,66 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = invoicePrefix,
                             onValueChange = { invoicePrefix = it.uppercase().take(16) },
-                            label = { Text("Invoice Prefix") },
+                            label = { Text("GST Invoice Prefix") },
                             placeholder = { Text(ValidationUtils.Placeholders.INVOICE_PREFIX) },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_gst_prefix_input")
                         )
                         OutlinedTextField(
                             value = nextInvoiceNumberText,
                             onValueChange = { nextInvoiceNumberText = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("Next Sequence #") },
+                            label = { Text("Next GST #") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_gst_next_seq_input")
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = nonGstPrefix,
+                            onValueChange = { nonGstPrefix = it.uppercase().take(16) },
+                            label = { Text("Non-GST Bill Prefix") },
+                            placeholder = { Text("BILL") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_nongst_prefix_input")
+                        )
+                        OutlinedTextField(
+                            value = nextNonGstNumberText,
+                            onValueChange = { nextNonGstNumberText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Next Non-GST #") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_nongst_next_seq_input")
+                        )
+                    }
+
+                    val previewGst = InvoiceNumbering.formatGstNumber(
+                        invoicePrefix.ifBlank { "INV" },
+                        (nextInvoiceNumberText.toLongOrNull() ?: 1L).coerceAtLeast(1L)
+                    )
+                    val previewNonGst = InvoiceNumbering.formatNonGstNumber(
+                        nonGstPrefix.ifBlank { "BILL" },
+                        (nextNonGstNumberText.toLongOrNull() ?: 1L).coerceAtLeast(1L)
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Next GST: $previewGst   •   Next Non-GST: $previewNonGst",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }

@@ -157,10 +157,12 @@ export interface CalculatedTotals {
   words: string;
 }
 
-export function calculateBillTotals(bill: Pick<
-  DraftBill | InvoiceRecord,
-  'items' | 'tax1Rate' | 'tax2Rate' | 'useDualTax' | 'roundOff' | 'currencyCode'
->): CalculatedTotals {
+export function calculateBillTotals(
+  bill: Pick<
+    DraftBill | InvoiceRecord,
+    'items' | 'tax1Rate' | 'tax2Rate' | 'useDualTax' | 'roundOff' | 'currencyCode'
+  > & { isNonGst?: boolean }
+): CalculatedTotals {
   let subtotal = 0;
   for (const item of bill.items) {
     const val = parseFloat(item.amount);
@@ -169,8 +171,9 @@ export function calculateBillTotals(bill: Pick<
     }
   }
   subtotal = Math.round(subtotal * 100) / 100;
-  const r1 = Math.max(0, Math.min(100, Number(bill.tax1Rate) || 0));
-  const r2 = bill.useDualTax ? Math.max(0, Math.min(100, Number(bill.tax2Rate) || 0)) : 0;
+  const r1 = bill.isNonGst ? 0 : Math.max(0, Math.min(100, Number(bill.tax1Rate) || 0));
+  const r2 =
+    bill.isNonGst || !bill.useDualTax ? 0 : Math.max(0, Math.min(100, Number(bill.tax2Rate) || 0));
 
   const tax1Amount = Math.round(subtotal * (r1 / 100) * 100) / 100;
   const tax2Amount = Math.round(subtotal * (r2 / 100) * 100) / 100;
@@ -189,13 +192,45 @@ export function calculateBillTotals(bill: Pick<
   };
 }
 
-export function buildInvoiceNumber(profile: Pick<BusinessProfile, 'invPrefix' | 'invYear' | 'nextSeq' | 'seqPad'>): string {
+export function buildInvoiceNumber(
+  profile: Pick<BusinessProfile, 'invPrefix' | 'invYear' | 'nextSeq' | 'seqPad'>
+): string {
   const prefix = (profile.invPrefix || 'INV').trim().toUpperCase();
   const year = (profile.invYear || String(new Date().getFullYear())).trim();
   const pad = Math.max(2, Math.min(6, Number(profile.seqPad) || 4));
   const seq = Math.max(1, parseInt(String(profile.nextSeq), 10) || 1);
   const padded = String(seq).padStart(pad, '0');
   return year ? `${prefix}-${year}-${padded}` : `${prefix}-${padded}`;
+}
+
+export function buildNonGstNumber(
+  profile: Pick<BusinessProfile, 'nonGstPrefix' | 'nextNonGstSeq' | 'seqPad'>
+): string {
+  const prefix = (profile.nonGstPrefix || 'BILL').trim().toUpperCase();
+  const pad = Math.max(2, Math.min(6, Number(profile.seqPad) || 4));
+  const seq = Math.max(1, parseInt(String(profile.nextNonGstSeq), 10) || 1);
+  const padded = String(seq).padStart(pad, '0');
+  return `${prefix}-${padded}`;
+}
+
+export function buildBillNumber(profile: BusinessProfile, isNonGst = false): string {
+  return isNonGst ? buildNonGstNumber(profile) : buildInvoiceNumber(profile);
+}
+
+export function isLatestBillInSeries(
+  bill: Pick<InvoiceRecord, 'invoiceNo' | 'isNonGst'>,
+  profile: BusinessProfile
+): boolean {
+  if (bill.isNonGst) {
+    const nextSeq = Math.max(1, parseInt(String(profile.nextNonGstSeq), 10) || 1);
+    if (nextSeq <= 1) return false;
+    const latestIssued = buildNonGstNumber({ ...profile, nextNonGstSeq: nextSeq - 1 });
+    return bill.invoiceNo.trim().toUpperCase() === latestIssued.toUpperCase();
+  }
+  const nextSeq = Math.max(1, parseInt(String(profile.nextSeq), 10) || 1);
+  if (nextSeq <= 1) return false;
+  const latestIssued = buildInvoiceNumber({ ...profile, nextSeq: nextSeq - 1 });
+  return bill.invoiceNo.trim().toUpperCase() === latestIssued.toUpperCase();
 }
 
 export function validateGstin(value: string): string | null {
@@ -216,10 +251,11 @@ export function validatePan(value: string): string | null {
   return null;
 }
 
-export function createEmptyDraft(profile: BusinessProfile): DraftBill {
+export function createEmptyDraft(profile: BusinessProfile, isNonGst = false): DraftBill {
   const issueDate = todayISO();
   return {
-    invoiceNo: buildInvoiceNumber(profile),
+    invoiceNo: buildBillNumber(profile, isNonGst),
+    isNonGst,
     date: issueDate,
     dueDate: addDaysISO(issueDate, 15),
     status: 'PENDING',

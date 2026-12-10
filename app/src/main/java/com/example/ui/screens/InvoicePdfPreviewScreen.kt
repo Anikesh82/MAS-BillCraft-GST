@@ -29,12 +29,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +75,8 @@ import com.example.domain.InvoiceTemplate
 import com.example.domain.InvoiceTemplatePreferences
 import com.example.domain.LogoImageHelper
 import com.example.ui.components.InvoiceStatusBadge
+import com.example.ui.components.NonGstBadge
+import com.example.ui.components.SmartDeleteInvoiceDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,10 +87,11 @@ import java.io.File
 fun InvoicePdfPreviewScreen(
     invoice: Invoice,
     profile: BusinessProfile,
+    isLatestInSeries: Boolean,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onToggleStatus: (InvoiceStatus) -> Unit,
-    onDelete: () -> Unit,
+    onDelete: (reuseNumber: Boolean) -> Unit,
     onMessage: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -170,7 +173,15 @@ fun InvoicePdfPreviewScreen(
                             text = invoice.invoiceNumber,
                             style = MaterialTheme.typography.titleMedium
                         )
-                        InvoiceStatusBadge(status = currentEffectiveStatus)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            InvoiceStatusBadge(status = currentEffectiveStatus)
+                            if (invoice.isNonGst) {
+                                NonGstBadge()
+                            }
+                        }
                     }
                 },
                 navigationIcon = {
@@ -179,26 +190,40 @@ fun InvoicePdfPreviewScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            val next = if (currentEffectiveStatus == InvoiceStatus.PAID) {
-                                InvoiceStatus.PENDING
-                            } else {
-                                InvoiceStatus.PAID
-                            }
-                            onToggleStatus(next)
-                        },
-                        modifier = Modifier.testTag("pdf_toggle_paid_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = if (currentEffectiveStatus == InvoiceStatus.PAID) "Mark Pending" else "Mark Paid",
-                            tint = if (currentEffectiveStatus == InvoiceStatus.PAID) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+                    if (currentEffectiveStatus != InvoiceStatus.VOID) {
+                        IconButton(
+                            onClick = {
+                                val next = if (currentEffectiveStatus == InvoiceStatus.PAID) {
+                                    InvoiceStatus.PENDING
+                                } else {
+                                    InvoiceStatus.PAID
+                                }
+                                onToggleStatus(next)
+                            },
+                            modifier = Modifier.testTag("pdf_toggle_paid_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = if (currentEffectiveStatus == InvoiceStatus.PAID) "Mark Pending" else "Mark Paid",
+                                tint = if (currentEffectiveStatus == InvoiceStatus.PAID) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    if (!invoice.isNonGst && currentEffectiveStatus != InvoiceStatus.VOID) {
+                        IconButton(
+                            onClick = { onToggleStatus(InvoiceStatus.VOID) },
+                            modifier = Modifier.testTag("pdf_void_invoice_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Block,
+                                contentDescription = "Mark invoice Void",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     IconButton(onClick = onEdit, modifier = Modifier.testTag("pdf_edit_invoice_btn")) {
                         Icon(Icons.Filled.Edit, contentDescription = "Edit invoice")
@@ -248,17 +273,18 @@ fun InvoicePdfPreviewScreen(
                                     "${context.packageName}.fileprovider",
                                     file
                                 )
+                                val billTitle = if (invoice.isNonGst) "Invoice" else "GST Invoice"
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "application/pdf"
                                     putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "GST Invoice ${invoice.invoiceNumber}")
+                                    putExtra(Intent.EXTRA_SUBJECT, "$billTitle ${invoice.invoiceNumber}")
                                     putExtra(
                                         Intent.EXTRA_TEXT,
-                                        "Please find attached GST Invoice ${invoice.invoiceNumber} from ${invoice.businessName}."
+                                        "Please find attached $billTitle ${invoice.invoiceNumber} from ${invoice.businessName}."
                                     )
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share GST Invoice PDF"))
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Invoice PDF"))
                             } catch (e: Exception) {
                                 onMessage("Unable to share PDF: ${e.localizedMessage}")
                             }
@@ -369,25 +395,25 @@ fun InvoicePdfPreviewScreen(
     }
 
     if (showDeleteDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete Invoice?") },
-            text = { Text("This will permanently remove ${invoice.invoiceNumber} from your cloud-synced records.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        onDelete()
-                    },
-                    modifier = Modifier.testTag("confirm_delete_invoice_btn")
-                ) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
+        SmartDeleteInvoiceDialog(
+            invoice = invoice,
+            isLatestInSeries = isLatestInSeries,
+            onDismiss = { showDeleteDialog = false },
+            onDeleteAndReuseNumber = {
+                showDeleteDialog = false
+                onDelete(true)
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancel")
+            onDeleteKeepSequence = {
+                showDeleteDialog = false
+                onDelete(false)
+            },
+            onMarkVoid = if (!invoice.isNonGst && currentEffectiveStatus != InvoiceStatus.VOID) {
+                {
+                    showDeleteDialog = false
+                    onToggleStatus(InvoiceStatus.VOID)
                 }
+            } else {
+                null
             }
         )
     }

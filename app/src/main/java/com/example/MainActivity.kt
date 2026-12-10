@@ -74,6 +74,7 @@ import com.example.data.BillingRepository
 import com.example.data.CapLimitType
 import com.example.data.Customer
 import com.example.data.Invoice
+import com.example.data.InvoiceStatus
 import com.example.data.LocalBillingStore
 import com.example.data.RecurringSchedule
 import com.example.data.WorkspaceAccessPolicy
@@ -412,6 +413,7 @@ private fun BillingWorkspaceShell(
                         InvoicePdfPreviewScreen(
                             invoice = targetInvoice,
                             profile = workspace.profile,
+                            isLatestInSeries = workspace.isLatestInSeries(targetInvoice),
                             onBack = { activeOverlay = ActiveOverlay.None },
                             onEdit = {
                                 activeOverlay = ActiveOverlay.InvoiceEditor(existing = targetInvoice)
@@ -419,8 +421,8 @@ private fun BillingWorkspaceShell(
                             onToggleStatus = { nextStatus ->
                                 viewModel.updateInvoiceStatus(targetInvoice.id, nextStatus)
                             },
-                            onDelete = {
-                                viewModel.deleteInvoice(targetInvoice.id)
+                            onDelete = { reuseNumber ->
+                                viewModel.deleteInvoice(targetInvoice.id, reuseNumber)
                                 activeOverlay = ActiveOverlay.None
                             },
                             onMessage = { viewModel.showMessage(it) }
@@ -543,6 +545,12 @@ private fun BillingWorkspaceShell(
                                                 onEditInvoice = { inv -> activeOverlay = ActiveOverlay.InvoiceEditor(existing = inv) },
                                                 onToggleInvoiceStatus = { inv, nextStatus ->
                                                     viewModel.updateInvoiceStatus(inv.id, nextStatus)
+                                                },
+                                                onDeleteInvoice = { inv, reuseNumber ->
+                                                    viewModel.deleteInvoice(inv.id, reuseNumber)
+                                                },
+                                                onVoidInvoice = { inv ->
+                                                    viewModel.updateInvoiceStatus(inv.id, InvoiceStatus.VOID)
                                                 },
                                                 onAddRecurring = {
                                                     if (viewModel.canUseRecurring()) {

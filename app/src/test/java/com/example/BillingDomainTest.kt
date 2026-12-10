@@ -4,10 +4,14 @@ import com.example.auth.ActiveLocalSession
 import com.example.auth.LocalAuthResult
 import com.example.auth.LocalAuthStore
 import com.example.auth.LocalCredentialManager
+import com.example.data.BusinessProfile
+import com.example.data.Invoice
+import com.example.data.InvoiceStatus
 import com.example.data.LocalBillingStore
 import com.example.data.WorkspaceAccessPolicy
 import com.example.domain.AmountInWordsConverter
 import com.example.domain.GstTaxCalculator
+import com.example.domain.InvoiceNumbering
 import com.example.domain.MoneyFormatter
 import com.example.domain.ValidationUtils
 import org.junit.Assert.assertEquals
@@ -155,5 +159,39 @@ class BillingDomainTest {
             com.example.domain.InvoiceTemplate.MINIMAL_EXECUTIVE,
             com.example.domain.InvoiceTemplate.fromId("minimal_executive")
         )
+    }
+
+    @Test
+    fun independentGstAndNonGstNumberingAndSmartRollback() {
+        val profile = BusinessProfile(
+            invoicePrefix = "INV",
+            nextInvoiceNumber = 4L,
+            nonGstPrefix = "BILL",
+            nextNonGstInvoiceNumber = 2L
+        )
+
+        // Formatting is independent between GST (prefix-year-seq) and Non-GST (prefix-seq)
+        val gstNext = InvoiceNumbering.formatGstNumber(profile.invoicePrefix, profile.nextInvoiceNumber, year = 2026)
+        val nonGstNext = InvoiceNumbering.formatNonGstNumber(profile.nonGstPrefix, profile.nextNonGstInvoiceNumber)
+        assertEquals("INV-2026-0004", gstNext)
+        assertEquals("BILL-0002", nonGstNext)
+
+        // Latest-in-series detection checks only the matching series
+        val latestNonGst = Invoice(invoiceNumber = "BILL-0001", isNonGst = true)
+        val olderNonGst = Invoice(invoiceNumber = "BILL-0000", isNonGst = true)
+        assertTrue(InvoiceNumbering.isLatestInSeries(latestNonGst, profile))
+        assertFalse(InvoiceNumbering.isLatestInSeries(olderNonGst, profile))
+
+        // Rollback never drops below 1
+        assertEquals(3L, InvoiceNumbering.rolledBackSequence(4L))
+        assertEquals(1L, InvoiceNumbering.rolledBackSequence(1L))
+
+        // VOID status is preserved even when dueDateMillis is in the past
+        val voided = Invoice(
+            invoiceNumber = "INV-2026-0003",
+            status = InvoiceStatus.VOID.name,
+            dueDateMillis = 1L
+        )
+        assertEquals(InvoiceStatus.VOID, voided.effectiveStatus(nowMillis = 999_999_999_999L))
     }
 }

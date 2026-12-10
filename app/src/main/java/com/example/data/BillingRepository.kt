@@ -97,6 +97,8 @@ class BillingRepository(
                 "supportEmail" to profile.supportEmail.trim().take(120),
                 "invoicePrefix" to profile.invoicePrefix.trim().uppercase().ifEmpty { "INV" }.take(16),
                 "nextInvoiceNumber" to profile.nextInvoiceNumber.coerceIn(1L, 9_999_999L),
+                "nonGstPrefix" to profile.nonGstPrefix.trim().uppercase().ifEmpty { "BILL" }.take(16),
+                "nextNonGstInvoiceNumber" to profile.nextNonGstInvoiceNumber.coerceIn(1L, 9_999_999L),
                 "defaultCurrency" to profile.defaultCurrency.trim().uppercase().ifEmpty { "INR" }.take(6),
                 "defaultTax1Label" to profile.defaultTax1Label.trim().ifEmpty { "CGST" }.take(24),
                 "defaultTax1Rate" to profile.defaultTax1Rate.coerceIn(0.0, 100.0),
@@ -127,14 +129,22 @@ class BillingRepository(
         }
     }
 
-    override suspend fun incrementInvoiceSequence(userId: String, nextNumber: Long): Result<Unit> {
+    override suspend fun incrementInvoiceSequence(userId: String, nextNumber: Long): Result<Unit> =
+        updateInvoiceSequence(userId, nextNumber, isNonGst = false)
+
+    override suspend fun updateInvoiceSequence(
+        userId: String,
+        nextNumber: Long,
+        isNonGst: Boolean
+    ): Result<Unit> {
         val path = "users/$userId/profile/business"
+        val fieldName = if (isNonGst) "nextNonGstInvoiceNumber" else "nextInvoiceNumber"
         return try {
             val uid = requireUserId(userId)
             userRoot(uid).collection("profile").document("business")
                 .update(
                     mapOf(
-                        "nextInvoiceNumber" to nextNumber.coerceIn(1L, 9_999_999L),
+                        fieldName to nextNumber.coerceIn(1L, 9_999_999L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -290,6 +300,7 @@ class BillingRepository(
                 "tax2Rate" to invoice.tax2Rate.coerceIn(0.0, 100.0),
                 "tax2Amount" to invoice.tax2Amount.coerceAtLeast(0.0),
                 "useDualTax" to invoice.useDualTax,
+                "isNonGst" to invoice.isNonGst,
                 "grandTotal" to invoice.grandTotal.coerceAtLeast(0.0),
                 "amountInWords" to invoice.amountInWords.trim().ifEmpty { "Zero Only" }.take(400),
                 "terms" to invoice.terms.map { it.trim().take(240) }.filter { it.isNotEmpty() }.take(15),

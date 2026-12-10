@@ -8,7 +8,12 @@ import {
   InvoiceRecord,
   WebAppState,
 } from '@/lib/types';
-import { buildInvoiceNumber, createEmptyDraft, todayISO } from '@/lib/billingMath';
+import {
+  buildBillNumber,
+  createEmptyDraft,
+  isLatestBillInSeries,
+  todayISO,
+} from '@/lib/billingMath';
 import { createDefaultProfile, loadWebAppState, saveWebAppState } from '@/lib/storage';
 import { CreateBillView } from '@/components/CreateBillView';
 import { DashboardView } from '@/components/DashboardView';
@@ -62,7 +67,9 @@ export default function BillCraftWebWorkspace() {
     commitState(nextState);
     setDraft((prev) => ({
       ...prev,
-      invoiceNo: prev.viewingHistoryId ? prev.invoiceNo : buildInvoiceNumber(nextProfile),
+      invoiceNo: prev.viewingHistoryId
+        ? prev.invoiceNo
+        : buildBillNumber(nextProfile, prev.isNonGst),
       templateId: prev.viewingHistoryId ? prev.templateId : nextProfile.defaultTemplate,
     }));
     setActiveTab('create');
@@ -129,20 +136,23 @@ export default function BillCraftWebWorkspace() {
       return;
     }
 
+    const isNonGst = Boolean(draft.isNonGst);
+    const autoNo = buildBillNumber(state.profile, isNonGst);
     const record: InvoiceRecord = {
       id: draft.viewingHistoryId || `inv_${Date.now()}`,
-      invoiceNo: draft.invoiceNo.trim() || buildInvoiceNumber(state.profile),
+      invoiceNo: draft.invoiceNo.trim() || autoNo,
+      isNonGst,
       date: draft.date || todayISO(),
       dueDate: draft.dueDate,
       status: draft.status,
       currencyCode: draft.currencyCode,
-      tax1Label: draft.tax1Label,
-      tax1Rate: draft.tax1Rate,
-      tax2Label: draft.tax2Label,
-      tax2Rate: draft.tax2Rate,
-      useDualTax: draft.useDualTax,
+      tax1Label: isNonGst ? '' : draft.tax1Label,
+      tax1Rate: isNonGst ? 0 : draft.tax1Rate,
+      tax2Label: isNonGst ? '' : draft.tax2Label,
+      tax2Rate: isNonGst ? 0 : draft.tax2Rate,
+      useDualTax: isNonGst ? false : draft.useDualTax,
       templateId: draft.templateId,
-      ref: { ...draft.ref },
+      ref: { ...draft.ref, gstNo: isNonGst ? '' : draft.ref.gstNo },
       items: draft.items.map((i) => ({ ...i })),
       roundOff: draft.roundOff,
       issuedAt: new Date().toISOString(),
@@ -154,10 +164,12 @@ export default function BillCraftWebWorkspace() {
         ? state.bills.map((b) => (b.id === record.id ? record : b))
         : [record, ...state.bills];
 
-    const autoNo = buildInvoiceNumber(state.profile);
-    const shouldIncrementSeq = existingIdx < 0 && record.invoiceNo === autoNo;
+    const shouldIncrementSeq =
+      existingIdx < 0 && record.invoiceNo.toUpperCase() === autoNo.toUpperCase();
     const nextProfile: BusinessProfile = shouldIncrementSeq
-      ? { ...state.profile, nextSeq: (state.profile.nextSeq || 1) + 1 }
+      ? isNonGst
+        ? { ...state.profile, nextNonGstSeq: (state.profile.nextNonGstSeq || 1) + 1 }
+        : { ...state.profile, nextSeq: (state.profile.nextSeq || 1) + 1 }
       : state.profile;
 
     commitState({
@@ -175,6 +187,7 @@ export default function BillCraftWebWorkspace() {
   const handleOpenBill = (bill: InvoiceRecord) => {
     setDraft({
       invoiceNo: bill.invoiceNo,
+      isNonGst: Boolean(bill.isNonGst),
       date: bill.date,
       dueDate: bill.dueDate || '',
       status: bill.status,
@@ -194,8 +207,11 @@ export default function BillCraftWebWorkspace() {
   };
 
   const handleDuplicateBill = (bill: InvoiceRecord) => {
+    const isNonGst = Boolean(bill.isNonGst);
+    const nextNo = buildBillNumber(state.profile, isNonGst);
     setDraft({
-      invoiceNo: buildInvoiceNumber(state.profile),
+      invoiceNo: nextNo,
+      isNonGst,
       date: todayISO(),
       dueDate: bill.dueDate || '',
       status: 'PENDING',
@@ -212,24 +228,71 @@ export default function BillCraftWebWorkspace() {
       viewingHistoryId: null,
     });
     setActiveTab('create');
-    showToast(`Duplicated into next invoice #${buildInvoiceNumber(state.profile)}.`);
+    showToast(`Duplicated into next bill #${nextNo}.`);
   };
 
   const handleToggleBillStatus = (billId: string) => {
-    const nextBills = state.bills.map((b) =>
-      b.id === billId
-        ? { ...b, status: (b.status === 'PAID' ? 'PENDING' : 'PAID') as InvoiceRecord['status'] }
-        : b
-    );
+    const nextBills = state.bills.map((b) => {
+      if (b.id !== billId) return b;
+      const nextStatus: InvoiceRecord['status'] =
+        b.status === 'PAID' ? 'PENDING' : b.status === 'VOID' ? 'PENDING' : 'PAID';
+      return { ...b, status: nextStatus };
+    });
     commitState({ ...state, bills: nextBills });
   };
 
-  const handleDeleteBill = (billId: string) => {
+  const handleVoidBill = (billId: string) => {
+    const target = state.bills.find((b) => b.id === billId);
+    const nextBills = state.bills.map((b) =>
+      b.id === billId ? { ...b, status: 'VOID' as InvoiceRecord['status'] } : b
+    );
+    commitState({ ...state, bills: nextBills });
+    if (draft.viewingHistoryId === billId) {
+      setDraft((prev) => ({ ...prev, status: 'VOID' }));
+    }
+    showToast(
+      target ? `Marked ${target.invoiceNo} as Void (excluded from totals).` : 'Marked bill as Void.'
+    );
+  };
+
+  const handleDeleteBill = (billId: string, reuseNumber: boolean) => {
+    const target = state.bills.find((b) => b.id === billId);
+    let nextProfile = state.profile;
+    let rolledBack = false;
+
+    if (reuseNumber && target && isLatestBillInSeries(target, state.profile)) {
+      if (target.isNonGst) {
+        nextProfile = {
+          ...state.profile,
+          nextNonGstSeq: Math.max(1, (state.profile.nextNonGstSeq || 1) - 1),
+        };
+      } else {
+        nextProfile = {
+          ...state.profile,
+          nextSeq: Math.max(1, (state.profile.nextSeq || 1) - 1),
+        };
+      }
+      rolledBack = true;
+    }
+
     commitState({
       ...state,
+      profile: nextProfile,
       bills: state.bills.filter((b) => b.id !== billId),
     });
-    showToast('Invoice deleted from history.');
+
+    if (rolledBack && !draft.viewingHistoryId) {
+      setDraft((prev) => ({
+        ...prev,
+        invoiceNo: buildBillNumber(nextProfile, prev.isNonGst),
+      }));
+    }
+
+    showToast(
+      rolledBack && target
+        ? `Deleted ${target.invoiceNo} — number ready to reuse.`
+        : 'Bill deleted from history.'
+    );
   };
 
   const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
@@ -251,7 +314,7 @@ export default function BillCraftWebWorkspace() {
     { key: 'download', label: 'Android App', icon: <Smartphone className="w-3.5 h-3.5" /> },
   ];
 
-  const nextBillNo = buildInvoiceNumber(state.profile);
+  const nextBillNo = buildBillNumber(state.profile, draft.isNonGst);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -344,10 +407,12 @@ export default function BillCraftWebWorkspace() {
 
         {activeTab === 'history' && (
           <HistoryView
+            profile={state.profile}
             bills={state.bills}
             onOpenBill={handleOpenBill}
             onDuplicateBill={handleDuplicateBill}
             onToggleStatus={handleToggleBillStatus}
+            onVoidBill={handleVoidBill}
             onDeleteBill={handleDeleteBill}
           />
         )}

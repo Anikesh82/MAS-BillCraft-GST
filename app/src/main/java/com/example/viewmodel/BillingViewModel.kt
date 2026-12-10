@@ -16,6 +16,7 @@ import com.example.data.RecurringSchedule
 import com.example.data.SyncMetadata
 import com.example.data.TaxPreset
 import com.example.data.WorkspaceAccessPolicy
+import com.example.domain.InvoiceNumbering
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,12 +79,11 @@ data class BillingWorkspaceState(
     val canCreateCustomer: Boolean
         get() = accessPolicy.canCreateCustomer(customers.size)
 
-    fun nextFormattedInvoiceNumber(): String {
-        val year = Calendar.getInstance().get(Calendar.YEAR)
-        val prefix = profile.invoicePrefix.ifBlank { "INV" }.uppercase()
-        val seq = profile.nextInvoiceNumber.coerceAtLeast(1L).toString().padStart(4, '0')
-        return "$prefix-$year-$seq"
-    }
+    fun nextFormattedInvoiceNumber(isNonGst: Boolean = false): String =
+        InvoiceNumbering.nextFormattedNumber(profile, isNonGst)
+
+    fun isLatestInSeries(invoice: Invoice): Boolean =
+        InvoiceNumbering.isLatestInSeries(invoice, profile)
 }
 
 class BillingViewModel(
@@ -206,7 +206,10 @@ class BillingViewModel(
             .distinct()
         val activeCurrency = selectedCurrencyOverride?.takeIf { it in distinctCurrencies } ?: defaultCur
 
-        val filtered = workspace.invoices.filter { it.currencyCode.equals(activeCurrency, ignoreCase = true) }
+        val filtered = workspace.invoices.filter {
+            it.currencyCode.equals(activeCurrency, ignoreCase = true) &&
+                it.parsedStatus() != InvoiceStatus.VOID
+        }
         val now = System.currentTimeMillis()
         val calNow = Calendar.getInstance()
         val curYear = calNow.get(Calendar.YEAR)
@@ -222,8 +225,10 @@ class BillingViewModel(
 
         filtered.forEach { inv ->
             totalRevenue += inv.grandTotal
-            totalTax1 += inv.tax1Amount
-            totalTax2 += inv.tax2Amount
+            if (!inv.isNonGst) {
+                totalTax1 += inv.tax1Amount
+                totalTax2 += inv.tax2Amount
+            }
             val effStatus = inv.effectiveStatus(now)
             if (effStatus == InvoiceStatus.PAID) {
                 collectedAmount += inv.grandTotal
@@ -254,7 +259,7 @@ class BillingViewModel(
                 year = y,
                 monthIndex = m,
                 revenue = monthInvoices.sumOf { it.grandTotal },
-                taxCollected = monthInvoices.sumOf { it.tax1Amount + it.tax2Amount },
+                taxCollected = monthInvoices.sumOf { if (it.isNonGst) 0.0 else it.tax1Amount + it.tax2Amount },
                 invoiceCount = monthInvoices.size
             )
         }
@@ -367,18 +372,36 @@ class BillingViewModel(
             val result = repository.saveInvoice(currentUserId, finalInvoice)
             result.onSuccess { savedId ->
                 if (isNew && incrementSequenceIfNew && workspace != null) {
-                    val nextSeq = workspace.profile.nextInvoiceNumber + 1L
-                    if (workspace.profileExistsInCloud) {
-                        repository.incrementInvoiceSequence(currentUserId, nextSeq)
-                    } else {
-                        repository.saveBusinessProfile(
-                            currentUserId,
-                            workspace.profile.copy(
-                                businessName = finalInvoice.businessName,
-                                nextInvoiceNumber = nextSeq
-                            ),
-                            existsInCloud = false
-                        )
+                    val isNonGst = finalInvoice.isNonGst
+                    val expectedAutoNumber = workspace.nextFormattedInvoiceNumber(isNonGst)
+                    val shouldAdvance = finalInvoice.invoiceNumber.trim()
+                        .equals(expectedAutoNumber, ignoreCase = true)
+                    if (shouldAdvance) {
+                        val nextSeq = if (isNonGst) {
+                            workspace.profile.nextNonGstInvoiceNumber + 1L
+                        } else {
+                            workspace.profile.nextInvoiceNumber + 1L
+                        }
+                        if (workspace.profileExistsInCloud) {
+                            repository.updateInvoiceSequence(currentUserId, nextSeq, isNonGst)
+                        } else {
+                            val updatedProfile = if (isNonGst) {
+                                workspace.profile.copy(
+                                    businessName = finalInvoice.businessName,
+                                    nextNonGstInvoiceNumber = nextSeq
+                                )
+                            } else {
+                                workspace.profile.copy(
+                                    businessName = finalInvoice.businessName,
+                                    nextInvoiceNumber = nextSeq
+                                )
+                            }
+                            repository.saveBusinessProfile(
+                                currentUserId,
+                                updatedProfile,
+                                existsInCloud = false
+                            )
+                        }
                     }
                 }
                 if (!sourceRecurringId.isNullOrBlank() && workspace != null) {
@@ -395,6 +418,7 @@ class BillingViewModel(
                 }
                 _snackbarMessage.value = when {
                     skippedCustomerDueToCap -> "Invoice ${finalInvoice.invoiceNumber} created (Guest limit: 3 saved customers reached)"
+                    isNew && finalInvoice.isNonGst -> "Non-GST Bill ${finalInvoice.invoiceNumber} created"
                     isNew -> "Invoice ${finalInvoice.invoiceNumber} created"
                     else -> "Invoice updated"
                 }
@@ -408,15 +432,37 @@ class BillingViewModel(
     fun updateInvoiceStatus(invoiceId: String, status: InvoiceStatus) {
         viewModelScope.launch {
             repository.updateInvoiceStatus(currentUserId, invoiceId, status)
-                .onSuccess { _snackbarMessage.value = "Marked invoice as ${status.name.lowercase().replaceFirstChar { it.uppercase() }}" }
+                .onSuccess {
+                    val label = if (status == InvoiceStatus.VOID) "Void (Cancelled)" else status.name.lowercase().replaceFirstChar { it.uppercase() }
+                    _snackbarMessage.value = "Marked invoice as $label"
+                }
                 .onFailure { err -> _snackbarMessage.value = "Status update failed: ${err.localizedMessage}" }
         }
     }
 
-    fun deleteInvoice(invoiceId: String) {
+    fun deleteInvoice(invoiceId: String, reuseNumber: Boolean = false) {
+        val workspace = (workspaceState.value as? UiState.Success)?.data
+        val targetInvoice = workspace?.invoices?.firstOrNull { it.id == invoiceId }
         viewModelScope.launch {
             repository.deleteInvoice(currentUserId, invoiceId)
-                .onSuccess { _snackbarMessage.value = "Invoice deleted" }
+                .onSuccess {
+                    var rolledBack = false
+                    if (reuseNumber && workspace != null && targetInvoice != null && workspace.isLatestInSeries(targetInvoice)) {
+                        val currentNext = if (targetInvoice.isNonGst) {
+                            workspace.profile.nextNonGstInvoiceNumber
+                        } else {
+                            workspace.profile.nextInvoiceNumber
+                        }
+                        val rolledBackSeq = InvoiceNumbering.rolledBackSequence(currentNext)
+                        repository.updateInvoiceSequence(currentUserId, rolledBackSeq, targetInvoice.isNonGst)
+                        rolledBack = true
+                    }
+                    _snackbarMessage.value = if (rolledBack && targetInvoice != null) {
+                        "Deleted ${targetInvoice.invoiceNumber} — number ready to reuse"
+                    } else {
+                        "Invoice deleted"
+                    }
+                }
                 .onFailure { err -> _snackbarMessage.value = "Delete failed: ${err.localizedMessage}" }
         }
     }

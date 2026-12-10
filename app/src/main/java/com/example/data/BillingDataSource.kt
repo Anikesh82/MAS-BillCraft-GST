@@ -68,6 +68,11 @@ interface BillingDataSource {
     ): Result<Unit>
 
     suspend fun incrementInvoiceSequence(userId: String, nextNumber: Long): Result<Unit>
+    suspend fun updateInvoiceSequence(
+        userId: String,
+        nextNumber: Long,
+        isNonGst: Boolean = false
+    ): Result<Unit> = incrementInvoiceSequence(userId, nextNumber)
 
     fun observeCustomers(userId: String): Flow<List<Customer>>
     suspend fun saveCustomer(userId: String, customer: Customer): Result<String>

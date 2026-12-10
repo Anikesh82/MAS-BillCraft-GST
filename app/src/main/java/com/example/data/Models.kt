@@ -9,7 +9,8 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class InvoiceStatus {
     PENDING,
     PAID,
-    OVERDUE;
+    OVERDUE,
+    VOID;
 
     companion object {
         fun fromRaw(raw: String?): InvoiceStatus =
@@ -145,6 +146,8 @@ data class BusinessProfile(
     val supportEmail: String = "",
     val invoicePrefix: String = "INV",
     val nextInvoiceNumber: Long = 1L,
+    val nonGstPrefix: String = "BILL",
+    val nextNonGstInvoiceNumber: Long = 1L,
     val defaultCurrency: String = "INR",
     val defaultTax1Label: String = "CGST",
     val defaultTax1Rate: Double = 9.0,
@@ -246,6 +249,7 @@ data class Invoice(
     val tax2Rate: Double = 9.0,
     val tax2Amount: Double = 0.0,
     val useDualTax: Boolean = true,
+    val isNonGst: Boolean = false,
     val grandTotal: Double = 0.0,
     val amountInWords: String = "",
     val terms: List<String> = DefaultBillingConfig.defaultTerms,
@@ -256,7 +260,7 @@ data class Invoice(
 
     fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): InvoiceStatus {
         val raw = parsedStatus()
-        if (raw == InvoiceStatus.PAID) return InvoiceStatus.PAID
+        if (raw == InvoiceStatus.PAID || raw == InvoiceStatus.VOID) return raw
         return if (dueDateMillis in 1 until nowMillis) InvoiceStatus.OVERDUE else raw
     }
 }

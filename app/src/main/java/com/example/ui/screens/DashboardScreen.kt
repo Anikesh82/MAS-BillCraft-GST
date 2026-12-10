@@ -51,14 +51,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Invoice
+import com.example.data.InvoiceStatus
 import com.example.data.RecurringSchedule
 import com.example.domain.MoneyFormatter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.InvoiceStatusBadge
 import com.example.ui.components.MonthlyRevenueChartCard
+import com.example.ui.components.NonGstBadge
 import com.example.ui.components.SyncStatusChip
 import com.example.ui.components.UiDateFormatter
 import com.example.ui.theme.MonoFinancialLarge
@@ -599,6 +602,8 @@ private fun RecentInvoiceRow(
     invoice: Invoice,
     onPreview: () -> Unit
 ) {
+    val effStatus = invoice.effectiveStatus()
+    val isVoid = effStatus == InvoiceStatus.VOID
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -618,7 +623,7 @@ private fun RecentInvoiceRow(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = invoice.invoiceNumber,
@@ -626,7 +631,10 @@ private fun RecentInvoiceRow(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    InvoiceStatusBadge(status = invoice.effectiveStatus())
+                    InvoiceStatusBadge(status = effStatus)
+                    if (invoice.isNonGst) {
+                        NonGstBadge()
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -645,8 +653,10 @@ private fun RecentInvoiceRow(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = MoneyFormatter.formatCurrency(invoice.grandTotal, invoice.currencyCode),
-                    style = MonoFinancialMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MonoFinancialMedium.copy(
+                        textDecoration = if (isVoid) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = if (isVoid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 )
                 IconButton(
                     onClick = onPreview,

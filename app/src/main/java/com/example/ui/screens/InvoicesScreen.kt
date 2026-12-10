@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.Invoice
@@ -64,6 +65,8 @@ import com.example.data.RecurringSchedule
 import com.example.domain.MoneyFormatter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.InvoiceStatusBadge
+import com.example.ui.components.NonGstBadge
+import com.example.ui.components.SmartDeleteInvoiceDialog
 import com.example.ui.components.UiDateFormatter
 import com.example.ui.theme.MonoFinancialMedium
 import com.example.ui.theme.MonoFinancialSmall
@@ -76,6 +79,8 @@ fun InvoicesScreen(
     onPreviewInvoice: (Invoice) -> Unit,
     onEditInvoice: (Invoice) -> Unit,
     onToggleInvoiceStatus: (Invoice, InvoiceStatus) -> Unit,
+    onDeleteInvoice: (Invoice, Boolean) -> Unit,
+    onVoidInvoice: (Invoice) -> Unit,
     onAddRecurring: () -> Unit,
     onEditRecurring: (RecurringSchedule) -> Unit,
     onToggleRecurring: (RecurringSchedule, Boolean) -> Unit,
@@ -86,6 +91,7 @@ fun InvoicesScreen(
     var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0 = Invoices, 1 = Recurring
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var statusFilter by rememberSaveable { mutableStateOf("ALL") }
+    var pendingDeleteInvoice by remember { mutableStateOf<Invoice?>(null) }
 
     val filteredInvoices = remember(workspace.invoices, searchQuery, statusFilter) {
         val q = searchQuery.trim().lowercase()
@@ -95,7 +101,12 @@ fun InvoicesScreen(
                 inv.customerName.lowercase().contains(q) ||
                 inv.customerGst.lowercase().contains(q)
             val eff = inv.effectiveStatus()
-            val matchesStatus = statusFilter == "ALL" || eff.name == statusFilter
+            val matchesStatus = when (statusFilter) {
+                "ALL" -> true
+                "GST" -> !inv.isNonGst
+                "NON_GST" -> inv.isNonGst
+                else -> eff.name == statusFilter
+            }
             matchesQuery && matchesStatus
         }
     }
@@ -118,7 +129,7 @@ fun InvoicesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (selectedSegment == 0) "GST Invoices" else "Recurring Billing",
+                        text = if (selectedSegment == 0) "Invoices & Bills" else "Recurring Billing",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -194,9 +205,12 @@ fun InvoicesScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val filters = listOf(
                             "ALL" to "All",
+                            "GST" to "GST",
+                            "NON_GST" to "Non-GST",
                             "PENDING" to "Pending",
                             "PAID" to "Paid",
-                            "OVERDUE" to "Overdue"
+                            "OVERDUE" to "Overdue",
+                            "VOID" to "Void"
                         )
                         items(filters) { (key, label) ->
                             FilterChip(
@@ -215,11 +229,11 @@ fun InvoicesScreen(
                             icon = Icons.Filled.ReceiptLong,
                             title = if (workspace.invoices.isEmpty()) "No Invoices Yet" else "No Matching Invoices",
                             subtitle = if (workspace.invoices.isEmpty()) {
-                                "Tap below to generate your first GST invoice with automatic CGST/SGST and bordered A4 PDF."
+                                "Tap below to generate your first GST or Non-GST bill with instant bordered A4 PDF."
                             } else {
-                                "Try clearing your search or selecting another status filter."
+                                "Try clearing your search or selecting another filter."
                             },
-                            actionLabel = if (workspace.invoices.isEmpty()) "New GST Invoice" else null,
+                            actionLabel = if (workspace.invoices.isEmpty()) "New Invoice / Bill" else null,
                             actionTestTag = "invoices_empty_create_btn",
                             onAction = if (workspace.invoices.isEmpty()) onCreateInvoice else null
                         )
@@ -230,11 +244,13 @@ fun InvoicesScreen(
                             invoice = invoice,
                             onPreview = { onPreviewInvoice(invoice) },
                             onEdit = { onEditInvoice(invoice) },
+                            onDelete = { pendingDeleteInvoice = invoice },
                             onTogglePaid = {
-                                val next = if (invoice.effectiveStatus() == InvoiceStatus.PAID) {
-                                    InvoiceStatus.PENDING
-                                } else {
-                                    InvoiceStatus.PAID
+                                val eff = invoice.effectiveStatus()
+                                val next = when (eff) {
+                                    InvoiceStatus.PAID -> InvoiceStatus.PENDING
+                                    InvoiceStatus.VOID -> InvoiceStatus.PENDING
+                                    else -> InvoiceStatus.PAID
                                 }
                                 onToggleInvoiceStatus(invoice, next)
                             }
@@ -279,6 +295,30 @@ fun InvoicesScreen(
             }
         }
     }
+
+    pendingDeleteInvoice?.let { target ->
+        SmartDeleteInvoiceDialog(
+            invoice = target,
+            isLatestInSeries = workspace.isLatestInSeries(target),
+            onDismiss = { pendingDeleteInvoice = null },
+            onDeleteAndReuseNumber = {
+                pendingDeleteInvoice = null
+                onDeleteInvoice(target, true)
+            },
+            onDeleteKeepSequence = {
+                pendingDeleteInvoice = null
+                onDeleteInvoice(target, false)
+            },
+            onMarkVoid = if (!target.isNonGst && target.effectiveStatus() != InvoiceStatus.VOID) {
+                {
+                    pendingDeleteInvoice = null
+                    onVoidInvoice(target)
+                }
+            } else {
+                null
+            }
+        )
+    }
 }
 
 @Composable
@@ -286,9 +326,11 @@ private fun InvoiceListCard(
     invoice: Invoice,
     onPreview: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onTogglePaid: () -> Unit
 ) {
     val effStatus = invoice.effectiveStatus()
+    val isVoid = effStatus == InvoiceStatus.VOID
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -307,7 +349,7 @@ private fun InvoiceListCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = invoice.invoiceNumber,
@@ -315,12 +357,17 @@ private fun InvoiceListCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                     InvoiceStatusBadge(status = effStatus)
+                    if (invoice.isNonGst) {
+                        NonGstBadge()
+                    }
                 }
                 Text(
                     text = MoneyFormatter.formatCurrency(invoice.grandTotal, invoice.currencyCode),
-                    style = MonoFinancialMedium,
+                    style = MonoFinancialMedium.copy(
+                        textDecoration = if (isVoid) TextDecoration.LineThrough else TextDecoration.None
+                    ),
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = if (isVoid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -336,10 +383,10 @@ private fun InvoiceListCard(
 
             Spacer(Modifier.height(4.dp))
 
-            val taxSummary = if (invoice.useDualTax) {
-                "${invoice.tax1Label} ${MoneyFormatter.formatRate(invoice.tax1Rate)} + ${invoice.tax2Label} ${MoneyFormatter.formatRate(invoice.tax2Rate)}"
-            } else {
-                "${invoice.tax1Label} ${MoneyFormatter.formatRate(invoice.tax1Rate)}"
+            val taxSummary = when {
+                invoice.isNonGst -> "Without GST (No Tax)"
+                invoice.useDualTax -> "${invoice.tax1Label} ${MoneyFormatter.formatRate(invoice.tax1Rate)} + ${invoice.tax2Label} ${MoneyFormatter.formatRate(invoice.tax2Rate)}"
+                else -> "${invoice.tax1Label} ${MoneyFormatter.formatRate(invoice.tax1Rate)}"
             }
             Text(
                 text = "Issued ${UiDateFormatter.formatDisplayDate(invoice.issueDateMillis)} • $taxSummary",
@@ -351,7 +398,7 @@ private fun InvoiceListCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
@@ -376,13 +423,29 @@ private fun InvoiceListCard(
                 ) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (effStatus == InvoiceStatus.PAID) "Unmark" else "Mark Paid")
+                    Text(
+                        when (effStatus) {
+                            InvoiceStatus.PAID -> "Unmark"
+                            InvoiceStatus.VOID -> "Restore"
+                            else -> "Mark Paid"
+                        }
+                    )
                 }
                 IconButton(
                     onClick = onEdit,
                     modifier = Modifier.testTag("invoice_edit_btn_${invoice.id}")
                 ) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit ${invoice.invoiceNumber}")
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("invoice_delete_btn_${invoice.id}")
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Delete ${invoice.invoiceNumber}",
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

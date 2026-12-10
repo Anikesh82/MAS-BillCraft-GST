@@ -11,6 +11,7 @@ import {
   TEMPLATE_OPTIONS,
 } from '@/lib/types';
 import {
+  buildBillNumber,
   calculateBillTotals,
   formatMoney,
   formatRate,
@@ -52,8 +53,20 @@ export function CreateBillView({
 }: CreateBillViewProps) {
   const [unlockBillNo, setUnlockBillNo] = useState(false);
   const totals = calculateBillTotals(draft);
-  const gstinErr = validateGstin(draft.ref.gstNo);
+  const gstinErr = draft.isNonGst ? null : validateGstin(draft.ref.gstNo);
   const panErr = validatePan(draft.ref.pan);
+
+  const handleToggleBillMode = (nextIsNonGst: boolean) => {
+    if (draft.isNonGst === nextIsNonGst) return;
+    onChangeDraft((prev) => ({
+      ...prev,
+      isNonGst: nextIsNonGst,
+      invoiceNo:
+        !prev.viewingHistoryId && !unlockBillNo
+          ? buildBillNumber(profile, nextIsNonGst)
+          : prev.invoiceNo,
+    }));
+  };
 
   const handleSelectClient = (clientId: string) => {
     const found = clients.find((c) => c.id === clientId);
@@ -161,10 +174,12 @@ export function CreateBillView({
           {/* Header Row */}
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-paper-200">
             <div>
-              <h2 className="text-base font-semibold text-ink-950">New Tax Invoice</h2>
+              <h2 className="text-base font-semibold text-ink-950">
+                {draft.isNonGst ? 'New Bill (Without GST)' : 'New Tax Invoice'}
+              </h2>
               <p className="text-xs text-ink-500">
                 {draft.viewingHistoryId
-                  ? 'Viewing saved invoice — edits update preview'
+                  ? 'Viewing saved bill — edits update preview'
                   : 'Fill details below; A4 preview updates live'}
               </p>
             </div>
@@ -178,11 +193,46 @@ export function CreateBillView({
             </button>
           </div>
 
+          {/* GST vs Without GST Mode Switcher */}
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-paper-100 border border-paper-300">
+              <button
+                type="button"
+                onClick={() => handleToggleBillMode(false)}
+                className={`py-2 px-3 rounded-md text-xs font-semibold transition ${
+                  !draft.isNonGst
+                    ? 'bg-ink-900 text-white shadow-sm'
+                    : 'text-ink-600 hover:text-ink-950'
+                }`}
+              >
+                GST Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleBillMode(true)}
+                className={`py-2 px-3 rounded-md text-xs font-semibold transition ${
+                  draft.isNonGst
+                    ? 'bg-ink-900 text-white shadow-sm'
+                    : 'text-ink-600 hover:text-ink-950'
+                }`}
+              >
+                Without GST
+              </button>
+            </div>
+            <p className="text-[11px] text-ink-500">
+              {draft.isNonGst
+                ? `Hides GSTIN and all tax rows on the PDF. Uses separate ${profile.nonGstPrefix || 'BILL'} numbering.`
+                : `Includes GSTIN and tax rows using your ${profile.invPrefix || 'INV'} invoice sequence.`}
+            </p>
+          </div>
+
           {/* Invoice Number & Dates */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-medium text-ink-700">Invoice Number</label>
+                <label className="text-xs font-medium text-ink-700">
+                  {draft.isNonGst ? 'Bill Number' : 'Invoice Number'}
+                </label>
                 <button
                   type="button"
                   onClick={() => setUnlockBillNo((v) => !v)}
@@ -206,7 +256,9 @@ export function CreateBillView({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-ink-700 mb-1">Invoice Date</label>
+              <label className="block text-xs font-medium text-ink-700 mb-1">
+                {draft.isNonGst ? 'Bill Date' : 'Invoice Date'}
+              </label>
               <input
                 type="date"
                 value={draft.date}
@@ -218,26 +270,28 @@ export function CreateBillView({
 
           {/* Currency & Tax Preset Selector */}
           <div className="bg-paper-50 border border-paper-300 rounded-lg p-3.5 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wide text-ink-500 mb-1">
-                  Regional Tax Preset
-                </label>
-                <select
-                  defaultValue=""
-                  onChange={(e) => handlePresetChange(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-paper-300 bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-ink-900"
-                >
-                  <option value="" disabled>
-                    Apply a tax preset...
-                  </option>
-                  {BUILTIN_TAX_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name}
+            <div className={`grid grid-cols-1 ${draft.isNonGst ? '' : 'sm:grid-cols-2'} gap-2.5`}>
+              {!draft.isNonGst && (
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-ink-500 mb-1">
+                    Regional Tax Preset
+                  </label>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => handlePresetChange(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-paper-300 bg-white text-ink-900 focus:outline-none focus:ring-2 focus:ring-ink-900"
+                  >
+                    <option value="" disabled>
+                      Apply a tax preset...
                     </option>
-                  ))}
-                </select>
-              </div>
+                    {BUILTIN_TAX_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wide text-ink-500 mb-1">
                   Currency
@@ -258,7 +312,9 @@ export function CreateBillView({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {!draft.isNonGst && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
                 <label className="block text-[10px] uppercase text-ink-500 mb-0.5">Tax 1</label>
                 <input
@@ -321,22 +377,24 @@ export function CreateBillView({
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-ink-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={draft.useDualTax}
-                onChange={(e) =>
-                  onChangeDraft((prev) => ({
-                    ...prev,
-                    useDualTax: e.target.checked,
-                    tax2Label: e.target.checked ? prev.tax2Label || 'SGST' : '',
-                    tax2Rate: e.target.checked ? (prev.tax2Rate || 9) : 0,
-                  }))
-                }
-                className="rounded border-paper-300 text-ink-900 focus:ring-ink-900"
-              />
-              <span>Use split dual tax (e.g., CGST + SGST)</span>
-            </label>
+                <label className="inline-flex items-center gap-2 text-xs text-ink-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.useDualTax}
+                    onChange={(e) =>
+                      onChangeDraft((prev) => ({
+                        ...prev,
+                        useDualTax: e.target.checked,
+                        tax2Label: e.target.checked ? prev.tax2Label || 'SGST' : '',
+                        tax2Rate: e.target.checked ? (prev.tax2Rate || 9) : 0,
+                      }))
+                    }
+                    className="rounded border-paper-300 text-ink-900 focus:ring-ink-900"
+                  />
+                  <span>Use split dual tax (e.g., CGST + SGST)</span>
+                </label>
+              </>
+            )}
           </div>
 
           {/* Client Details */}
@@ -397,22 +455,24 @@ export function CreateBillView({
               }
               className="w-full px-3 py-2 text-sm rounded-lg border border-paper-300 focus:outline-none focus:ring-2 focus:ring-ink-900"
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <input
-                  type="text"
-                  placeholder="Client GSTIN (15 chars)"
-                  value={draft.ref.gstNo}
-                  onChange={(e) =>
-                    onChangeDraft((prev) => ({
-                      ...prev,
-                      ref: { ...prev.ref, gstNo: e.target.value.toUpperCase() },
-                    }))
-                  }
-                  className="w-full px-3 py-2 text-sm font-mono uppercase rounded-lg border border-paper-300 focus:outline-none focus:ring-2 focus:ring-ink-900"
-                />
-                {gstinErr && <p className="text-[11px] text-red-700 mt-0.5">{gstinErr}</p>}
-              </div>
+            <div className={`grid grid-cols-1 ${draft.isNonGst ? '' : 'sm:grid-cols-2'} gap-2.5`}>
+              {!draft.isNonGst && (
+                <div>
+                  <input
+                    type="text"
+                    placeholder="Client GSTIN (15 chars)"
+                    value={draft.ref.gstNo}
+                    onChange={(e) =>
+                      onChangeDraft((prev) => ({
+                        ...prev,
+                        ref: { ...prev.ref, gstNo: e.target.value.toUpperCase() },
+                      }))
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono uppercase rounded-lg border border-paper-300 focus:outline-none focus:ring-2 focus:ring-ink-900"
+                  />
+                  {gstinErr && <p className="text-[11px] text-red-700 mt-0.5">{gstinErr}</p>}
+                </div>
+              )}
               <div>
                 <input
                   type="text"
@@ -538,7 +598,7 @@ export function CreateBillView({
                 {formatMoney(totals.subtotal, draft.currencyCode)}
               </span>
             </div>
-            {draft.tax1Rate > 0 && (
+            {!draft.isNonGst && draft.tax1Rate > 0 && (
               <div className="flex justify-between text-ink-700">
                 <span>
                   {draft.tax1Label} @ {formatRate(draft.tax1Rate)}
@@ -548,7 +608,7 @@ export function CreateBillView({
                 </span>
               </div>
             )}
-            {draft.useDualTax && draft.tax2Rate > 0 && (
+            {!draft.isNonGst && draft.useDualTax && draft.tax2Rate > 0 && (
               <div className="flex justify-between text-ink-700">
                 <span>
                   {draft.tax2Label} @ {formatRate(draft.tax2Rate)}

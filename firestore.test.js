@@ -322,3 +322,57 @@ test("Security bounds reject future timestamps, invalid enums, empty items, and 
     aliceDb.collection("users").doc(ALICE_UID).collection("recurringSchedules").doc("rec_bad").set(badFreq)
   );
 });
+
+test("Supports Non-GST invoices, VOID status, and independent Non-GST numbering counter", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Profile with Non-GST numbering series fields
+  const profileRef = aliceDb.collection("users").doc(ALICE_UID).collection("profile").doc("business");
+  const profilePayload = {
+    ...validProfilePayload(ALICE_UID, created),
+    nonGstPrefix: "BILL",
+    nextNonGstInvoiceNumber: 1,
+  };
+  await assertSucceeds(profileRef.set(profilePayload));
+  await assertSucceeds(
+    profileRef.update({
+      nextNonGstInvoiceNumber: 2,
+      updatedAt: updated,
+    })
+  );
+
+  // Reject invalid Non-GST sequence counter (<= 0)
+  await assertFails(
+    profileRef.update({
+      nextNonGstInvoiceNumber: 0,
+      updatedAt: updated,
+    })
+  );
+
+  // Create Non-GST invoice (no GSTIN, zero taxes, isNonGst: true)
+  const nonGstRef = aliceDb.collection("users").doc(ALICE_UID).collection("invoices").doc("bill_1");
+  const nonGstInvoice = {
+    ...validInvoicePayload(ALICE_UID, created),
+    invoiceNumber: "BILL-0001",
+    isNonGst: true,
+    customerGst: "",
+    businessGst: "",
+    tax1Label: "",
+    tax1Rate: 0.0,
+    tax1Amount: 0.0,
+    tax2Label: "",
+    tax2Rate: 0.0,
+    tax2Amount: 0.0,
+    useDualTax: false,
+    grandTotal: 15800.0,
+  };
+  await assertSucceeds(nonGstRef.set(nonGstInvoice));
+
+  // Mark regular GST invoice as VOID
+  const gstRef = aliceDb.collection("users").doc(ALICE_UID).collection("invoices").doc("gst_1");
+  await assertSucceeds(gstRef.set(validInvoicePayload(ALICE_UID, created)));
+  await assertSucceeds(gstRef.update({ status: "VOID", updatedAt: updated }));
+});
+

@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import com.example.data.Invoice
+import com.example.data.InvoiceStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -96,7 +97,7 @@ internal object AlternativeInvoicePdfRenderers {
 
         val bizName = invoice.businessName.ifBlank { "YOUR BUSINESS NAME" }.uppercase(Locale.ENGLISH)
         canvas.drawText(bizName.take(36), titleLeft, 44f, whiteTitle)
-        if (invoice.businessGst.isNotBlank()) {
+        if (!invoice.isNonGst && invoice.businessGst.isNotBlank()) {
             canvas.drawText("GSTIN: ${invoice.businessGst}", titleLeft, 60f, whiteSub)
         }
         if (invoice.businessAddress.isNotBlank()) {
@@ -111,7 +112,7 @@ internal object AlternativeInvoicePdfRenderers {
         }
 
         // Right-aligned Invoice Meta in Header
-        canvas.drawText("TAX INVOICE", PAGE_WIDTH - 36f, 40f, whiteMetaSub)
+        canvas.drawText(if (invoice.isNonGst) "INVOICE" else "TAX INVOICE", PAGE_WIDTH - 36f, 40f, whiteMetaSub)
         canvas.drawText(invoice.invoiceNumber, PAGE_WIDTH - 36f, 58f, whiteMetaBold)
         canvas.drawText(
             "Date: ${dateFormatter.format(Date(invoice.issueDateMillis))}",
@@ -133,7 +134,12 @@ internal object AlternativeInvoicePdfRenderers {
         val rightX = PAGE_WIDTH - 36f
 
         canvas.drawText("BILLED TO", leftX, cursorY, labelPaint)
-        canvas.drawText("SHIPPING & TAX DETAILS", midX, cursorY, labelPaint)
+        canvas.drawText(
+            if (invoice.isNonGst) "SHIPPING DETAILS" else "SHIPPING & TAX DETAILS",
+            midX,
+            cursorY,
+            labelPaint
+        )
         cursorY += 15f
 
         canvas.drawText(invoice.customerName.ifBlank { "Client Name" }, leftX, cursorY, bodyBold)
@@ -144,7 +150,7 @@ internal object AlternativeInvoicePdfRenderers {
         }
 
         var rightY = cursorY
-        if (invoice.customerGst.isNotBlank()) {
+        if (!invoice.isNonGst && invoice.customerGst.isNotBlank()) {
             canvas.drawText("GSTIN: ${invoice.customerGst}", midX, rightY, bodyBold)
             rightY += 13f
         }
@@ -203,7 +209,12 @@ internal object AlternativeInvoicePdfRenderers {
         // 4. Summary Card & Amount in Words
         val summaryTop = maxOf(cursorY + 18f, 520f)
         val summaryBoxLeft = 328f
-        val summaryBoxBottom = summaryTop + (if (invoice.useDualTax) 114f else 94f)
+        val summaryBoxHeight = when {
+            invoice.isNonGst -> 76f
+            invoice.useDualTax -> 114f
+            else -> 94f
+        }
+        val summaryBoxBottom = summaryTop + summaryBoxHeight
 
         // Left: Amount in Words
         canvas.drawText("AMOUNT IN WORDS", leftX, summaryTop + 14f, labelPaint)
@@ -232,31 +243,33 @@ internal object AlternativeInvoicePdfRenderers {
         canvas.drawText(MoneyFormatter.formatNumber(invoice.subtotal, invoice.currencyCode), rightX - 12f, sy, bodyRight)
         sy += 18f
 
-        canvas.drawText(
-            "${invoice.tax1Label} @ ${MoneyFormatter.formatRate(invoice.tax1Rate)}",
-            summaryBoxLeft + 12f,
-            sy,
-            bodyPaint
-        )
-        canvas.drawText(MoneyFormatter.formatNumber(invoice.tax1Amount, invoice.currencyCode), rightX - 12f, sy, bodyRight)
-        sy += 18f
-
-        if (invoice.useDualTax && invoice.tax2Label.isNotBlank()) {
+        if (!invoice.isNonGst) {
             canvas.drawText(
-                "${invoice.tax2Label} @ ${MoneyFormatter.formatRate(invoice.tax2Rate)}",
+                "${invoice.tax1Label} @ ${MoneyFormatter.formatRate(invoice.tax1Rate)}",
                 summaryBoxLeft + 12f,
                 sy,
                 bodyPaint
             )
-            canvas.drawText(MoneyFormatter.formatNumber(invoice.tax2Amount, invoice.currencyCode), rightX - 12f, sy, bodyRight)
+            canvas.drawText(MoneyFormatter.formatNumber(invoice.tax1Amount, invoice.currencyCode), rightX - 12f, sy, bodyRight)
             sy += 18f
+
+            if (invoice.useDualTax && invoice.tax2Label.isNotBlank()) {
+                canvas.drawText(
+                    "${invoice.tax2Label} @ ${MoneyFormatter.formatRate(invoice.tax2Rate)}",
+                    summaryBoxLeft + 12f,
+                    sy,
+                    bodyPaint
+                )
+                canvas.drawText(MoneyFormatter.formatNumber(invoice.tax2Amount, invoice.currencyCode), rightX - 12f, sy, bodyRight)
+                sy += 18f
+            }
         }
 
         canvas.drawLine(summaryBoxLeft + 10f, sy - 6f, rightX - 10f, sy - 6f, strongRulePaint)
         sy += 12f
         val grandLabelPaint = Paint(bodyBold).apply { textSize = 10.5f }
         val grandValPaint = Paint(bodyBoldRight).apply { textSize = 11.5f }
-        canvas.drawText("Total Incl. Tax", summaryBoxLeft + 12f, sy, grandLabelPaint)
+        canvas.drawText(if (invoice.isNonGst) "Total Amount" else "Total Incl. Tax", summaryBoxLeft + 12f, sy, grandLabelPaint)
         canvas.drawText(
             MoneyFormatter.formatCurrency(invoice.grandTotal, invoice.currencyCode),
             rightX - 12f,
@@ -277,6 +290,7 @@ internal object AlternativeInvoicePdfRenderers {
             inkColor = inkDark
         )
 
+        drawVoidStampIfNeeded(canvas, invoice)
         document.finishPage(page)
     }
 
@@ -342,7 +356,7 @@ internal object AlternativeInvoicePdfRenderers {
         val bizName = invoice.businessName.ifBlank { "YOUR BUSINESS NAME" }
         canvas.drawText(bizName.take(32), titleX, 66f, headingPaint)
         val subLine = listOfNotNull(
-            invoice.businessGst.takeIf { it.isNotBlank() }?.let { "GSTIN $it" },
+            invoice.businessGst.takeIf { !invoice.isNonGst && it.isNotBlank() }?.let { "GSTIN $it" },
             invoice.businessPhones.takeIf { it.isNotBlank() }
         ).joinToString("  |  ")
         if (subLine.isNotBlank()) {
@@ -357,7 +371,7 @@ internal object AlternativeInvoicePdfRenderers {
             )
         }
 
-        canvas.drawText("GST TAX INVOICE", rightX, 56f, invoiceTagPaint)
+        canvas.drawText(if (invoice.isNonGst) "INVOICE" else "GST TAX INVOICE", rightX, 56f, invoiceTagPaint)
         canvas.drawText(invoice.invoiceNumber, rightX, 74f, invoiceNoPaint)
         canvas.drawText(
             dateFormatter.format(Date(invoice.issueDateMillis)),
@@ -379,7 +393,7 @@ internal object AlternativeInvoicePdfRenderers {
             y += 12f
         }
         val taxMeta = listOfNotNull(
-            invoice.customerGst.takeIf { it.isNotBlank() }?.let { "GSTIN: $it" },
+            invoice.customerGst.takeIf { !invoice.isNonGst && it.isNotBlank() }?.let { "GSTIN: $it" },
             invoice.customerPan.takeIf { it.isNotBlank() }?.let { "PAN: $it" }
         ).joinToString("   •   ")
         if (taxMeta.isNotBlank()) {
@@ -444,19 +458,21 @@ internal object AlternativeInvoicePdfRenderers {
         canvas.drawText(MoneyFormatter.formatNumber(invoice.subtotal, invoice.currencyCode), rightX, ty, bodyRight)
         ty += 17f
 
-        canvas.drawText("${invoice.tax1Label} (${MoneyFormatter.formatRate(invoice.tax1Rate)})", totalsLeft, ty, bodyPaint)
-        canvas.drawText(MoneyFormatter.formatNumber(invoice.tax1Amount, invoice.currencyCode), rightX, ty, bodyRight)
-        ty += 17f
-
-        if (invoice.useDualTax && invoice.tax2Label.isNotBlank()) {
-            canvas.drawText("${invoice.tax2Label} (${MoneyFormatter.formatRate(invoice.tax2Rate)})", totalsLeft, ty, bodyPaint)
-            canvas.drawText(MoneyFormatter.formatNumber(invoice.tax2Amount, invoice.currencyCode), rightX, ty, bodyRight)
+        if (!invoice.isNonGst) {
+            canvas.drawText("${invoice.tax1Label} (${MoneyFormatter.formatRate(invoice.tax1Rate)})", totalsLeft, ty, bodyPaint)
+            canvas.drawText(MoneyFormatter.formatNumber(invoice.tax1Amount, invoice.currencyCode), rightX, ty, bodyRight)
             ty += 17f
+
+            if (invoice.useDualTax && invoice.tax2Label.isNotBlank()) {
+                canvas.drawText("${invoice.tax2Label} (${MoneyFormatter.formatRate(invoice.tax2Rate)})", totalsLeft, ty, bodyPaint)
+                canvas.drawText(MoneyFormatter.formatNumber(invoice.tax2Amount, invoice.currencyCode), rightX, ty, bodyRight)
+                ty += 17f
+            }
         }
 
         canvas.drawLine(totalsLeft, ty - 5f, rightX, ty - 5f, boldRule)
         ty += 14f
-        canvas.drawText("Grand Total", totalsLeft, ty, Paint(bodyBold).apply { textSize = 11f })
+        canvas.drawText(if (invoice.isNonGst) "Total Amount" else "Grand Total", totalsLeft, ty, Paint(bodyBold).apply { textSize = 11f })
         canvas.drawText(
             MoneyFormatter.formatCurrency(invoice.grandTotal, invoice.currencyCode),
             rightX,
@@ -476,7 +492,22 @@ internal object AlternativeInvoicePdfRenderers {
             inkColor = inkDark
         )
 
+        drawVoidStampIfNeeded(canvas, invoice)
         document.finishPage(page)
+    }
+
+    private fun drawVoidStampIfNeeded(canvas: Canvas, invoice: Invoice) {
+        if (invoice.parsedStatus() != InvoiceStatus.VOID) return
+        canvas.save()
+        canvas.rotate(-28f, PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(48, 158, 42, 43)
+            textSize = 54f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("VOID / CANCELLED", PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f, paint)
+        canvas.restore()
     }
 
     private fun drawSubtleWatermark(

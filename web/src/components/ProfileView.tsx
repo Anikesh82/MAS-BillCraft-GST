@@ -9,7 +9,7 @@ import {
   TEMPLATE_OPTIONS,
   WebAppState,
 } from '@/lib/types';
-import { buildInvoiceNumber } from '@/lib/billingMath';
+import { buildInvoiceNumber, buildNonGstNumber } from '@/lib/billingMath';
 import { createSampleProfile, downloadJsonBackup } from '@/lib/storage';
 import { Download, Save, Sparkles, Upload } from 'lucide-react';
 
@@ -85,6 +85,7 @@ export function ProfileView({
   };
 
   const previewNextNo = buildInvoiceNumber(form);
+  const previewNonGstNo = buildNonGstNumber(form);
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
@@ -176,17 +177,22 @@ export function ProfileView({
 
           {/* Numbering & Defaults */}
           <div className="pt-4 border-t border-paper-200 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-500">
-                Sequential Invoice Numbering &amp; Default Tax
+                Independent Numbering Series &amp; Default Currency
               </h3>
-              <span className="font-mono text-xs px-2.5 py-1 rounded bg-paper-100 border border-paper-300 text-ink-900">
-                Next: {previewNextNo}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded bg-paper-100 border border-paper-300 text-ink-900">
+                  GST: {previewNextNo}
+                </span>
+                <span className="font-mono text-[11px] px-2.5 py-1 rounded bg-paper-100 border border-paper-300 text-ink-700">
+                  Non-GST: {previewNonGstNo}
+                </span>
+              </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
-                <label className="block text-xs font-medium text-ink-700 mb-1">Prefix</label>
+                <label className="block text-xs font-medium text-ink-700 mb-1">GST Prefix</label>
                 <input
                   type="text"
                   value={form.invPrefix}
@@ -195,7 +201,7 @@ export function ProfileView({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-ink-700 mb-1">Year</label>
+                <label className="block text-xs font-medium text-ink-700 mb-1">GST Year</label>
                 <input
                   type="text"
                   value={form.invYear}
@@ -204,7 +210,7 @@ export function ProfileView({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-ink-700 mb-1">Next Number</label>
+                <label className="block text-xs font-medium text-ink-700 mb-1">Next GST #</label>
                 <input
                   type="number"
                   min={1}
@@ -228,6 +234,45 @@ export function ProfileView({
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">
+                  Non-GST Prefix
+                </label>
+                <input
+                  type="text"
+                  value={form.nonGstPrefix || 'BILL'}
+                  onChange={(e) =>
+                    setForm({ ...form, nonGstPrefix: e.target.value.toUpperCase() })
+                  }
+                  placeholder="BILL"
+                  className="w-full px-3 py-2 text-sm font-mono uppercase rounded-lg border border-paper-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-700 mb-1">
+                  Next Non-GST #
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={form.nextNonGstSeq || 1}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      nextNonGstSeq: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-paper-300"
+                />
+              </div>
+              <div className="col-span-2 flex items-end">
+                <p className="text-[11px] text-ink-500 leading-snug pb-1.5">
+                  Non-GST bills use their own independent sequence so regular GST invoice numbering is never affected.
+                </p>
               </div>
             </div>
           </div>

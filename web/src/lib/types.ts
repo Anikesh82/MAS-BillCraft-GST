@@ -1,6 +1,6 @@
 export type InvoiceTemplateId = 'classic_bordered' | 'modern_ledger' | 'minimal_executive';
 
-export type InvoiceStatus = 'PENDING' | 'PAID' | 'OVERDUE';
+export type InvoiceStatus = 'PENDING' | 'PAID' | 'OVERDUE' | 'VOID';
 
 export interface CurrencyMeta {
   code: string;
@@ -65,6 +65,8 @@ export interface BusinessProfile {
   invPrefix: string;
   invYear: string;
   nextSeq: number;
+  nonGstPrefix: string;
+  nextNonGstSeq: number;
   seqPad: number;
   defaultCurrency: string;
   defaultTax1Label: string;
@@ -102,6 +104,7 @@ export interface BillLineItem {
 export interface InvoiceRecord {
   id: string;
   invoiceNo: string;
+  isNonGst: boolean;
   date: string;
   dueDate?: string;
   status: InvoiceStatus;
@@ -120,6 +123,7 @@ export interface InvoiceRecord {
 
 export interface DraftBill {
   invoiceNo: string;
+  isNonGst: boolean;
   date: string;
   dueDate: string;
   status: InvoiceStatus;

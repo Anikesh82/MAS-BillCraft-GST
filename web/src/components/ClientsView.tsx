@@ -51,6 +51,7 @@ export function ClientsView({
   const clientTotals = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
     for (const bill of bills) {
+      if (bill.status === 'VOID') continue;
       const key = bill.ref.accountName.trim().toLowerCase();
       if (!key) continue;
       const prev = map.get(key) ?? { count: 0, total: 0 };

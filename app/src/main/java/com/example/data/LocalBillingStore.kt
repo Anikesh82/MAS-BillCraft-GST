@@ -75,6 +75,8 @@ class LocalBillingStore(
             supportEmail = profile.supportEmail.trim().take(120),
             invoicePrefix = profile.invoicePrefix.trim().uppercase().ifEmpty { "INV" }.take(16),
             nextInvoiceNumber = profile.nextInvoiceNumber.coerceIn(1L, 9_999_999L),
+            nonGstPrefix = profile.nonGstPrefix.trim().uppercase().ifEmpty { "BILL" }.take(16),
+            nextNonGstInvoiceNumber = profile.nextNonGstInvoiceNumber.coerceIn(1L, 9_999_999L),
             defaultCurrency = profile.defaultCurrency.trim().uppercase().ifEmpty { "INR" }.take(6),
             defaultTax1Label = profile.defaultTax1Label.trim().ifEmpty { "CGST" }.take(24),
             defaultTax1Rate = profile.defaultTax1Rate.coerceIn(0.0, 100.0),
@@ -90,14 +92,22 @@ class LocalBillingStore(
     }
 
     override suspend fun incrementInvoiceSequence(userId: String, nextNumber: Long): Result<Unit> =
-        updateSnapshot { current ->
-            val base = current.profile ?: BusinessProfile(userId = workspaceId)
-            val updated = base.copy(
-                nextInvoiceNumber = nextNumber.coerceIn(1L, 9_999_999L),
-                updatedAt = Timestamp(Date())
-            )
-            current.copy(profile = updated) to Unit
+        updateInvoiceSequence(userId, nextNumber, isNonGst = false)
+
+    override suspend fun updateInvoiceSequence(
+        userId: String,
+        nextNumber: Long,
+        isNonGst: Boolean
+    ): Result<Unit> = updateSnapshot { current ->
+        val base = current.profile ?: BusinessProfile(userId = workspaceId)
+        val clamped = nextNumber.coerceIn(1L, 9_999_999L)
+        val updated = if (isNonGst) {
+            base.copy(nextNonGstInvoiceNumber = clamped, updatedAt = Timestamp(Date()))
+        } else {
+            base.copy(nextInvoiceNumber = clamped, updatedAt = Timestamp(Date()))
         }
+        current.copy(profile = updated) to Unit
+    }
 
     override fun observeCustomers(userId: String): Flow<List<Customer>> =
         stateFlow.map { snap -> snap.customers.sortedBy { it.accountName.lowercase() } }
@@ -442,6 +452,8 @@ class LocalBillingStore(
         put("supportEmail", p.supportEmail)
         put("invoicePrefix", p.invoicePrefix)
         put("nextInvoiceNumber", p.nextInvoiceNumber)
+        put("nonGstPrefix", p.nonGstPrefix)
+        put("nextNonGstInvoiceNumber", p.nextNonGstInvoiceNumber)
         put("defaultCurrency", p.defaultCurrency)
         put("defaultTax1Label", p.defaultTax1Label)
         put("defaultTax1Rate", p.defaultTax1Rate)
@@ -472,6 +484,8 @@ class LocalBillingStore(
             supportEmail = o.optString("supportEmail", ""),
             invoicePrefix = o.optString("invoicePrefix", "INV"),
             nextInvoiceNumber = o.optLong("nextInvoiceNumber", 1L),
+            nonGstPrefix = o.optString("nonGstPrefix", "BILL"),
+            nextNonGstInvoiceNumber = o.optLong("nextNonGstInvoiceNumber", 1L),
             defaultCurrency = o.optString("defaultCurrency", "INR"),
             defaultTax1Label = o.optString("defaultTax1Label", "CGST"),
             defaultTax1Rate = o.optDouble("defaultTax1Rate", 9.0),
@@ -548,6 +562,7 @@ class LocalBillingStore(
         put("tax2Rate", inv.tax2Rate)
         put("tax2Amount", inv.tax2Amount)
         put("useDualTax", inv.useDualTax)
+        put("isNonGst", inv.isNonGst)
         put("grandTotal", inv.grandTotal)
         put("amountInWords", inv.amountInWords)
         put("terms", encodeStringList(inv.terms))
@@ -589,6 +604,7 @@ class LocalBillingStore(
             tax2Rate = o.optDouble("tax2Rate", 9.0),
             tax2Amount = o.optDouble("tax2Amount", 0.0),
             useDualTax = o.optBoolean("useDualTax", true),
+            isNonGst = o.optBoolean("isNonGst", false),
             grandTotal = o.optDouble("grandTotal", 0.0),
             amountInWords = o.optString("amountInWords", ""),
             terms = decodeStringList(o.optJSONArray("terms")).ifEmpty { DefaultBillingConfig.defaultTerms },

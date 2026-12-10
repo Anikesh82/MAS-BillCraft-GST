@@ -62,6 +62,8 @@ service cloud.firestore {
              (!('supportEmail' in data) || isValidString(data.supportEmail, 0, 120)) &&
              isValidString(data.invoicePrefix, 1, 16) &&
              data.nextInvoiceNumber is int && data.nextInvoiceNumber >= 1 && data.nextInvoiceNumber <= 9999999 &&
+             (!('nonGstPrefix' in data) || isValidString(data.nonGstPrefix, 1, 16)) &&
+             (!('nextNonGstInvoiceNumber' in data) || (data.nextNonGstInvoiceNumber is int && data.nextNonGstInvoiceNumber >= 1 && data.nextNonGstInvoiceNumber <= 9999999)) &&
              isValidString(data.defaultCurrency, 3, 6) &&
              isValidString(data.defaultTax1Label, 1, 24) &&
              data.defaultTax1Rate is number && data.defaultTax1Rate >= 0 && data.defaultTax1Rate <= 100 &&
@@ -97,7 +99,8 @@ service cloud.firestore {
              isValidString(data.invoiceNumber, 1, 40) &&
              data.issueDateMillis is int && data.issueDateMillis >= 0 &&
              data.dueDateMillis is int && data.dueDateMillis >= 0 &&
-             data.status in ['PENDING', 'PAID', 'OVERDUE'] &&
+             data.status in ['PENDING', 'PAID', 'OVERDUE', 'VOID'] &&
+             (!('isNonGst' in data) || data.isNonGst is bool) &&
              isValidString(data.currencyCode, 3, 6) &&
              isValidString(data.customerId, 0, 128) &&
              isValidString(data.customerName, 1, 140) &&
@@ -188,8 +191,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'userId', 'businessName', 'gstNumber', 'address', 'email',
                            'phonePrimary', 'phoneSecondary', 'supportPhone', 'supportEmail',
-                           'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
-                           'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
+                           'invoicePrefix', 'nextInvoiceNumber', 'nonGstPrefix', 'nextNonGstInvoiceNumber',
+                           'defaultCurrency', 'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
                            'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
                            'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
                            'createdAt', 'updatedAt'
@@ -205,8 +208,8 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'businessName', 'gstNumber', 'address', 'email',
                              'phonePrimary', 'phoneSecondary', 'supportPhone', 'supportEmail',
-                             'invoicePrefix', 'nextInvoiceNumber', 'defaultCurrency',
-                             'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
+                             'invoicePrefix', 'nextInvoiceNumber', 'nonGstPrefix', 'nextNonGstInvoiceNumber',
+                             'defaultCurrency', 'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
                              'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
                              'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
                              'updatedAt'
@@ -273,7 +276,7 @@ service cloud.firestore {
                            'businessName', 'businessGst', 'businessAddress', 'businessEmail',
                            'businessPhones', 'supportPhone', 'supportEmail', 'signatoryLabel',
                            'items', 'subtotal', 'tax1Label', 'tax1Rate', 'tax1Amount',
-                           'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax',
+                           'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax', 'isNonGst',
                            'grandTotal', 'amountInWords', 'terms', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidInvoice(incoming(), userId);
@@ -295,7 +298,7 @@ service cloud.firestore {
                              'businessName', 'businessGst', 'businessAddress', 'businessEmail',
                              'businessPhones', 'supportPhone', 'supportEmail', 'signatoryLabel',
                              'items', 'subtotal', 'tax1Label', 'tax1Rate', 'tax1Amount',
-                             'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax',
+                             'tax2Label', 'tax2Rate', 'tax2Amount', 'useDualTax', 'isNonGst',
                              'grandTotal', 'amountInWords', 'terms', 'updatedAt'
                            ])
                          );

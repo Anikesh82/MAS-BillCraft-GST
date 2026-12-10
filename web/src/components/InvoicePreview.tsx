@@ -84,6 +84,19 @@ interface TemplateRenderProps {
   validItems: DraftBill['items'];
 }
 
+function VoidStampOverlay() {
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+      aria-label="Void invoice stamp"
+    >
+      <div className="-rotate-12 border-[3px] border-red-800/45 bg-white/70 px-6 py-2 text-2xl font-bold tracking-[0.28em] text-red-800/55 uppercase">
+        VOID / CANCELLED
+      </div>
+    </div>
+  );
+}
+
 /**
  * DEFAULT TEMPLATE: Exact Bordered GST Tax Invoice Layout
  * Preserves every border, ratio, watermark layer, CGST/SGST row, and terms/signature layout.
@@ -97,20 +110,24 @@ function ClassicBorderedTemplate({
 }: TemplateRenderProps) {
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
   const companyAddress = profile.address.trim() || 'REGISTERED BUSINESS ADDRESS';
+  const isNonGst = Boolean(bill.isNonGst);
   const taxParts: string[] = [];
   if (bill.ref.pan.trim()) taxParts.push(`PAN NO – ${bill.ref.pan.trim().toUpperCase()}`);
-  if (bill.ref.gstNo.trim()) taxParts.push(`GST NO – ${bill.ref.gstNo.trim().toUpperCase()}`);
+  if (!isNonGst && bill.ref.gstNo.trim()) {
+    taxParts.push(`GST NO – ${bill.ref.gstNo.trim().toUpperCase()}`);
+  }
 
   const spacerHeight = Math.max(40, 195 - validItems.length * 26);
 
   return (
     <div className="invoice-sheet-wrap">
-      <div className="invoice-paper" id="invoicePaper">
+      <div className="invoice-paper relative" id="invoicePaper">
+        {bill.status === 'VOID' && <VoidStampOverlay />}
         <div className="inv-frame">
           {/* Row 1: Header */}
           <div className="inv-header">
             <div className="inv-header-top">
-              <div>GST NO. {profile.gstNo.trim() || '—'}</div>
+              <div>{isNonGst ? '' : `GST NO. ${profile.gstNo.trim() || '—'}`}</div>
               <div>DATE: {formatDateDMY(bill.date)}</div>
             </div>
             <div className="inv-company-block">
@@ -230,7 +247,7 @@ function ClassicBorderedTemplate({
                 </tr>
 
                 {/* Tax Row 1 (CGST / IGST / VAT) */}
-                {bill.tax1Rate > 0 && (
+                {!isNonGst && bill.tax1Rate > 0 && (
                   <tr className="inv-tax-row">
                     <td colSpan={3} style={{ borderBottom: 'none' }} />
                     <td className="inv-tax-label">
@@ -243,7 +260,7 @@ function ClassicBorderedTemplate({
                 )}
 
                 {/* Tax Row 2 (SGST) */}
-                {bill.useDualTax && bill.tax2Rate > 0 && (
+                {!isNonGst && bill.useDualTax && bill.tax2Rate > 0 && (
                   <tr className="inv-tax-row">
                     <td colSpan={3} style={{ borderBottom: 'none' }} />
                     <td className="inv-tax-label">
@@ -274,7 +291,9 @@ function ClassicBorderedTemplate({
                   <td colSpan={3} className="inv-words-cell">
                     <strong>Amount in Words:</strong> {totals.words}
                   </td>
-                  <td className="inv-grand-label">Total Amount Inclusive of Tax</td>
+                  <td className="inv-grand-label">
+                    {isNonGst ? 'Total Amount' : 'Total Amount Inclusive of Tax'}
+                  </td>
                   <td>
                     <div className="inv-grand-val tabular-nums">
                       <span>{currencySymbol.trim()}</span>
@@ -337,9 +356,11 @@ function ModernLedgerTemplate({
   validItems,
 }: TemplateRenderProps) {
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
+  const isNonGst = Boolean(bill.isNonGst);
   return (
     <div className="invoice-sheet-wrap">
-      <div className="invoice-paper !p-0 overflow-hidden" id="invoicePaper">
+      <div className="invoice-paper relative !p-0 overflow-hidden" id="invoicePaper">
+        {bill.status === 'VOID' && <VoidStampOverlay />}
         {/* Matte Charcoal Header Band */}
         <div className="bg-ink-950 text-paper-100 px-8 py-6 flex justify-between items-start gap-6">
           <div className="max-w-[64%]">
@@ -354,7 +375,7 @@ function ModernLedgerTemplate({
               {profile.email.trim() && profile.phone.trim() && <span> &bull; </span>}
               {profile.phone.trim() && <span>{profile.phone}</span>}
             </p>
-            {profile.gstNo.trim() && (
+            {!isNonGst && profile.gstNo.trim() && (
               <p className="text-[11px] font-mono text-paper-200 mt-1.5">
                 GSTIN: {profile.gstNo.toUpperCase()}
               </p>
@@ -362,7 +383,7 @@ function ModernLedgerTemplate({
           </div>
           <div className="text-right shrink-0">
             <span className="inline-block text-[10px] font-semibold uppercase tracking-[0.2em] text-paper-300">
-              Tax Invoice
+              {isNonGst ? 'Invoice' : 'Tax Invoice'}
             </span>
             <div className="text-lg font-mono font-bold text-white mt-1">{bill.invoiceNo}</div>
             <div className="text-[11px] text-paper-300 mt-2 space-y-0.5">
@@ -386,7 +407,9 @@ function ModernLedgerTemplate({
                 <p className="text-ink-600 mt-1 leading-relaxed">{bill.ref.registeredAddress}</p>
               )}
               <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink-700">
-                {bill.ref.gstNo.trim() && <div>GSTIN: {bill.ref.gstNo.toUpperCase()}</div>}
+                {!isNonGst && bill.ref.gstNo.trim() && (
+                  <div>GSTIN: {bill.ref.gstNo.toUpperCase()}</div>
+                )}
                 {bill.ref.pan.trim() && <div>PAN: {bill.ref.pan.toUpperCase()}</div>}
               </div>
             </div>
@@ -475,7 +498,7 @@ function ModernLedgerTemplate({
                   {formatMoney(totals.subtotal, bill.currencyCode)}
                 </span>
               </div>
-              {bill.tax1Rate > 0 && (
+              {!isNonGst && bill.tax1Rate > 0 && (
                 <div className="flex justify-between text-ink-700">
                   <span>
                     {bill.tax1Label} ({formatRate(bill.tax1Rate)})
@@ -485,7 +508,7 @@ function ModernLedgerTemplate({
                   </span>
                 </div>
               )}
-              {bill.useDualTax && bill.tax2Rate > 0 && (
+              {!isNonGst && bill.useDualTax && bill.tax2Rate > 0 && (
                 <div className="flex justify-between text-ink-700">
                   <span>
                     {bill.tax2Label} ({formatRate(bill.tax2Rate)})
@@ -555,9 +578,11 @@ function MinimalExecutiveTemplate({
   validItems,
 }: TemplateRenderProps) {
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
+  const isNonGst = Boolean(bill.isNonGst);
   return (
     <div className="invoice-sheet-wrap">
-      <div className="invoice-paper !p-9 bg-white text-ink-950" id="invoicePaper">
+      <div className="invoice-paper relative !p-9 bg-white text-ink-950" id="invoicePaper">
+        {bill.status === 'VOID' && <VoidStampOverlay />}
         {/* Minimal Editorial Top */}
         <div className="flex justify-between items-start pb-6 border-b border-ink-900">
           <div>
@@ -568,13 +593,15 @@ function MinimalExecutiveTemplate({
               <p className="text-[11px] text-ink-500 mt-1 max-w-md">{profile.address}</p>
             )}
             <p className="text-[11px] text-ink-500 mt-0.5">
-              {profile.gstNo.trim() && <span>GSTIN {profile.gstNo.toUpperCase()} &bull; </span>}
+              {!isNonGst && profile.gstNo.trim() && (
+                <span>GSTIN {profile.gstNo.toUpperCase()} &bull; </span>
+              )}
               {profile.email.trim() || '—'} &bull; {profile.phone.trim() || '—'}
             </p>
           </div>
           <div className="text-right">
             <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-umber-600">
-              Tax Invoice
+              {isNonGst ? 'Invoice' : 'Tax Invoice'}
             </div>
             <div className="text-lg font-mono font-semibold text-ink-950 mt-1">
               {bill.invoiceNo}
@@ -597,7 +624,7 @@ function MinimalExecutiveTemplate({
             )}
           </div>
           <div className="col-span-5 text-right space-y-1 text-[11px] text-ink-600">
-            {bill.ref.gstNo.trim() && (
+            {!isNonGst && bill.ref.gstNo.trim() && (
               <div>
                 <span className="text-ink-400">GSTIN:</span>{' '}
                 <span className="font-mono text-ink-900">{bill.ref.gstNo.toUpperCase()}</span>
@@ -664,10 +691,10 @@ function MinimalExecutiveTemplate({
         <div className="flex justify-end pt-3 border-t border-paper-300">
           <div className="w-72 space-y-1.5 text-xs">
             <div className="flex justify-between text-ink-600">
-              <span>Taxable Value</span>
+              <span>{isNonGst ? 'Subtotal' : 'Taxable Value'}</span>
               <span className="tabular-nums">{formatMoney(totals.subtotal, bill.currencyCode)}</span>
             </div>
-            {bill.tax1Rate > 0 && (
+            {!isNonGst && bill.tax1Rate > 0 && (
               <div className="flex justify-between text-ink-600">
                 <span>
                   {bill.tax1Label} @ {formatRate(bill.tax1Rate)}
@@ -677,7 +704,7 @@ function MinimalExecutiveTemplate({
                 </span>
               </div>
             )}
-            {bill.useDualTax && bill.tax2Rate > 0 && (
+            {!isNonGst && bill.useDualTax && bill.tax2Rate > 0 && (
               <div className="flex justify-between text-ink-600">
                 <span>
                   {bill.tax2Label} @ {formatRate(bill.tax2Rate)}
