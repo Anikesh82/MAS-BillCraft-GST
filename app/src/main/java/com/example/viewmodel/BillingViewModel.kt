@@ -17,6 +17,9 @@ import com.example.data.SyncMetadata
 import com.example.data.TaxPreset
 import com.example.data.WorkspaceAccessPolicy
 import com.example.domain.InvoiceNumbering
+import com.example.domain.PortableBackupBundle
+import com.example.domain.PortableBackupManager
+import com.example.domain.PortableRestoreResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -535,6 +538,34 @@ class BillingViewModel(
                 .onFailure { err ->
                     _snackbarMessage.value = "Failed to clear data: ${err.localizedMessage}"
                 }
+        }
+    }
+
+    fun restorePortableBackup(
+        bundle: PortableBackupBundle,
+        onDone: (Result<PortableRestoreResult>) -> Unit = {}
+    ) {
+        val current = (workspaceState.value as? UiState.Success)?.data ?: BillingWorkspaceState(
+            profile = BusinessProfile(userId = currentUserId),
+            accessPolicy = accessPolicy
+        )
+        viewModelScope.launch {
+            val result = PortableBackupManager.importBundleIntoDataSource(
+                bundle = bundle,
+                dataSource = repository,
+                targetUserId = currentUserId,
+                existingWorkspace = current
+            )
+            result.onSuccess { stats ->
+                _snackbarMessage.value = buildString {
+                    append("Restored ${stats.restoredInvoices} bill(s), ${stats.restoredCustomers} customer(s)")
+                    if (stats.restoredProfile) append(" & profile")
+                    if (stats.skippedDuplicates > 0) append(" (${stats.skippedDuplicates} already present)")
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = "Restore failed: ${err.localizedMessage ?: "Invalid backup file"}"
+            }
+            onDone(result)
         }
     }
 

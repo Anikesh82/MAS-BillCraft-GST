@@ -184,6 +184,7 @@ fun DashboardScreen(
                 }
             } else if (!workspace.accessPolicy.isCloudSynced) {
                 item {
+                    val localId = workspace.accessPolicy.localUserId
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -210,21 +211,25 @@ fun DashboardScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Offline Account (${workspace.accessPolicy.localUserId.orEmpty()})",
+                                    text = if (!localId.isNullOrBlank()) {
+                                        "Cloud Backup Off • User ID ($localId)"
+                                    } else {
+                                        "Cloud Backup Off • On-Device Only"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Unlimited on-device billing. Switch to Google anytime for multi-device cloud backup.",
+                                    text = "Bills stay on this phone only. Turn on Cloud Backup anytime so deleting the app never loses your data.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(
+                            FilledTonalButton(
                                 onClick = onConnectGoogle,
                                 modifier = Modifier.testTag("dashboard_link_google_btn")
                             ) {
-                                Text("Cloud Sync")
+                                Text("Turn On")
                             }
                         }
                     }

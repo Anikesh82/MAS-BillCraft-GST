@@ -159,6 +159,8 @@ data class BusinessProfile(
     val logoBase64: String = "",
     val watermarkEnabled: Boolean = true,
     val recurringRemindersEnabled: Boolean = true,
+    val recoveryEmail: String = "",
+    val linkedLocalUserId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

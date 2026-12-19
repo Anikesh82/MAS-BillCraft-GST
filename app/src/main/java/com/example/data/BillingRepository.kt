@@ -110,6 +110,8 @@ class BillingRepository(
                 "logoBase64" to profile.logoBase64.take(250_000),
                 "watermarkEnabled" to profile.watermarkEnabled,
                 "recurringRemindersEnabled" to profile.recurringRemindersEnabled,
+                "recoveryEmail" to profile.recoveryEmail.trim().take(120),
+                "linkedLocalUserId" to profile.linkedLocalUserId.trim().uppercase().take(24),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 

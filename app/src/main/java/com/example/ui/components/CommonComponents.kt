@@ -24,22 +24,29 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,13 +61,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import com.example.data.CloudMigrationPreview
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
 import com.example.data.SyncMetadata
 import com.example.domain.AppUpdateManifest
 import com.example.domain.MoneyFormatter
+import com.example.domain.PortableBackupBundle
+import com.example.domain.ValidationUtils
 import com.example.ui.theme.MonoFinancialMedium
 import com.example.ui.theme.MonoFinancialSmall
 import com.example.ui.theme.StatusOfflineBg
@@ -99,25 +111,25 @@ fun SyncStatusChip(
         )
         !accessPolicy.isCloudSynced || syncMetadata.isLocalOnly -> Quad(
             Icons.Filled.CloudOff,
-            "Offline Account",
+            "On-Device • Backup Off",
             StatusOfflineSlate,
             StatusOfflineBg
         )
         syncMetadata.pendingWrites -> Quad(
             Icons.Filled.CloudSync,
-            "Saved Offline • Syncing",
+            "Cloud • Syncing",
             StatusPendingAmber,
             StatusPendingBg
         )
         syncMetadata.fromCache -> Quad(
             Icons.Filled.CloudOff,
-            "Offline Mode",
+            "Cloud • Cached",
             StatusOfflineSlate,
             StatusOfflineBg
         )
         else -> Quad(
             Icons.Filled.CloudDone,
-            "Cloud Synced",
+            "Cloud Backed Up",
             StatusPaidGreen,
             StatusPaidBg
         )
@@ -400,6 +412,563 @@ fun AppUpdateAvailableDialog(
                     .testTag("update_dialog_later_btn")
             ) {
                 Text("Later")
+            }
+        }
+    )
+}
+
+@Composable
+fun CloudSyncConsentDialog(
+    accountEmail: String? = null,
+    onAgree: () -> Unit,
+    onDecline: () -> Unit
+) {
+    var consentChecked by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDecline,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.CloudUpload,
+                contentDescription = "Cloud sync and backup consent",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Cloud Sync & Backup Consent",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (!accountEmail.isNullOrBlank()) {
+                        "With your permission, MAS BillCraft GST will sync and back up your billing records to Firebase Cloud under $accountEmail:"
+                    } else {
+                        "With your permission, signing in with Google will sync and back up your billing records to Firebase Cloud so you never lose data across devices or reinstalls:"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(
+                        "Business profile, logo, GSTIN, and numbering settings",
+                        "Saved customers and billing addresses",
+                        "GST & Non-GST invoices, totals, and payment status",
+                        "Custom tax presets and recurring billing schedules"
+                    ).forEach { item ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "•",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = item,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Your records are stored privately under your account over encrypted HTTPS with per-user access rules, never shared or used for ads. You can revoke consent and switch to offline mode anytime in Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { consentChecked = !consentChecked }
+                        .padding(vertical = 4.dp)
+                        .testTag("consent_checkbox_row")
+                ) {
+                    Checkbox(
+                        checked = consentChecked,
+                        onCheckedChange = { consentChecked = it },
+                        modifier = Modifier.testTag("consent_checkbox")
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "I consent to sync and back up my billing records to Firebase Cloud.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAgree,
+                enabled = consentChecked,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("consent_agree_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Agree & Enable Sync")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDecline,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("consent_decline_btn")
+            ) {
+                Text("Keep Backup Off")
+            }
+        }
+    )
+}
+
+@Composable
+fun LocalToCloudMigrationDialog(
+    preview: CloudMigrationPreview,
+    accountEmail: String?,
+    localUserId: String?,
+    isMigrating: Boolean,
+    onUploadAndMerge: () -> Unit,
+    onUseCloudOnly: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val hasLocalData = preview.local.hasAnyBillingData
+    val hasCloudData = preview.cloud.hasAnyBillingData
+
+    AlertDialog(
+        onDismissRequest = { if (!isMigrating) onCancel() },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.CloudUpload,
+                contentDescription = "Upload existing local bills confirmation",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = if (hasLocalData) {
+                    "Upload Existing Local Bills?"
+                } else if (hasCloudData) {
+                    "Server Backup Found"
+                } else {
+                    "Enable Cloud Backup?"
+                },
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = buildString {
+                        if (hasLocalData) {
+                            append("You have existing billing records saved only on this phone. Would you like to upload and merge them into your server backup")
+                            if (!accountEmail.isNullOrBlank()) append(" ($accountEmail)")
+                            append("?")
+                        } else if (hasCloudData) {
+                            append("Found a saved server backup")
+                            if (!accountEmail.isNullOrBlank()) append(" under $accountEmail")
+                            append(". Enabling Cloud Backup will restore your records onto this device.")
+                        } else {
+                            append("New invoices, customers, and settings will be backed up safely to Firebase Cloud")
+                            if (!accountEmail.isNullOrBlank()) append(" ($accountEmail)")
+                            append(".")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (hasLocalData) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (!localUserId.isNullOrBlank()) {
+                                    "On This Phone ($localUserId)"
+                                } else {
+                                    "On This Phone"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildList {
+                                    if (preview.local.hasProfile) {
+                                        add("Profile: ${preview.local.businessName.ifBlank { "Configured" }}")
+                                    }
+                                    add("${preview.local.invoiceCount} Invoice(s)")
+                                    add("${preview.local.customerCount} Customer(s)")
+                                    if (preview.local.taxPresetCount > 0) add("${preview.local.taxPresetCount} Preset(s)")
+                                    if (preview.local.recurringCount > 0) add("${preview.local.recurringCount} Schedule(s)")
+                                }.joinToString(" • "),
+                                style = MonoFinancialSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                if (hasCloudData) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Already on Server",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = buildList {
+                                    if (preview.cloud.hasProfile) {
+                                        add("Profile: ${preview.cloud.businessName.ifBlank { "Configured" }}")
+                                    }
+                                    add("${preview.cloud.invoiceCount} Invoice(s)")
+                                    add("${preview.cloud.customerCount} Customer(s)")
+                                }.joinToString(" • "),
+                                style = MonoFinancialSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+
+                if (isMigrating) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "Uploading and syncing records safely...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasLocalData) {
+                    Button(
+                        onClick = onUploadAndMerge,
+                        enabled = !isMigrating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("migration_upload_merge_btn"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Upload & Merge Local Bills")
+                    }
+                    OutlinedButton(
+                        onClick = onUseCloudOnly,
+                        enabled = !isMigrating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("migration_cloud_only_btn"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(if (hasCloudData) "Load Server Data Only" else "Start Fresh on Server")
+                    }
+                } else {
+                    Button(
+                        onClick = onUseCloudOnly,
+                        enabled = !isMigrating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("migration_cloud_only_btn"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(if (hasCloudData) "Enable & Restore Server Data" else "Enable Cloud Backup")
+                    }
+                }
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !isMigrating,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("migration_cancel_btn")
+                ) {
+                    Text("Cancel (Keep Backup Off)")
+                }
+            }
+        },
+        dismissButton = {}
+    )
+}
+
+@Composable
+fun UserIdCloudBackupSetupDialog(
+    localUserId: String,
+    initialRecoveryEmail: String,
+    onContinue: (recoveryEmail: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var recoveryEmail by remember(initialRecoveryEmail) { mutableStateOf(initialRecoveryEmail) }
+    var consented by remember { mutableStateOf(false) }
+    val emailError = ValidationUtils.validateEmail(recoveryEmail, required = false)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Email,
+                contentDescription = "Link billing email for User ID cloud backup",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text("Enable Server Backup ($localUserId)")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Confirm your Billing Recovery Email, then sign in with Google in the next step to secure private server storage for User ID $localUserId. Your existing local bills will only be uploaded after you confirm.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = recoveryEmail,
+                    onValueChange = { recoveryEmail = it.take(120) },
+                    label = { Text("Billing / Recovery Email") },
+                    placeholder = { Text(ValidationUtils.Placeholders.EMAIL) },
+                    isError = emailError != null,
+                    supportingText = emailError?.let { { Text(it) } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("userid_backup_recovery_email_input")
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { consented = !consented }
+                        .padding(vertical = 4.dp)
+                        .testTag("userid_backup_consent_row")
+                ) {
+                    Checkbox(
+                        checked = consented,
+                        onCheckedChange = { consented = it },
+                        modifier = Modifier.testTag("userid_backup_consent_checkbox")
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "I consent to back up my billing records to Firebase Cloud.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onContinue(recoveryEmail.trim()) },
+                enabled = consented && emailError == null,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("userid_backup_continue_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Verify & Continue")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Stay On-Device")
+            }
+        }
+    )
+}
+
+@Composable
+fun DisableCloudBackupDialog(
+    isProcessing: Boolean,
+    onConfirmKeepLocalCopy: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isProcessing) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.CloudOff,
+                contentDescription = "Turn off Cloud Backup",
+                tint = MaterialTheme.colorScheme.secondary
+            )
+        },
+        title = { Text("Turn Off Cloud Backup?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "New bills and edits will be saved strictly on this phone and stopped from syncing to servers. We will save a fresh copy of your current server records onto this device before turning backup off.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isProcessing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Saving offline copy...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmKeepLocalCopy,
+                enabled = !isProcessing,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("confirm_disable_backup_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Save Copy & Turn Off")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isProcessing,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Keep Backup On")
+            }
+        }
+    )
+}
+
+@Composable
+fun PortableBackupImportDialog(
+    bundle: PortableBackupBundle,
+    isRestoring: Boolean,
+    onConfirmRestore: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isRestoring) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Restore,
+                contentDescription = "Restore backup bundle",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Restore Backup File?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Verified MAS BillCraft GST backup file. Missing records will be restored and merged into your active workspace without duplicating existing bills.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (bundle.billingEmail.isNotBlank()) {
+                            Text(
+                                text = "Billing Email: ${bundle.billingEmail}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (bundle.exportedAtMillis > 0L) {
+                            Text(
+                                text = "Exported: ${UiDateFormatter.formatDisplayDate(bundle.exportedAtMillis)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = buildList {
+                                if (bundle.profile?.configured() == true) add("Business Profile")
+                                add("${bundle.invoices.size} Invoice(s)")
+                                add("${bundle.customers.size} Customer(s)")
+                                if (bundle.taxPresets.isNotEmpty()) add("${bundle.taxPresets.size} Preset(s)")
+                                if (bundle.recurringSchedules.isNotEmpty()) add("${bundle.recurringSchedules.size} Schedule(s)")
+                            }.joinToString(" • "),
+                            style = MonoFinancialSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (isRestoring) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Restoring records...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmRestore,
+                enabled = !isRestoring,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("portable_restore_confirm_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Restore & Merge")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isRestoring,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text("Cancel")
             }
         }
     )

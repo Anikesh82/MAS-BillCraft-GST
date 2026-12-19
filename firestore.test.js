@@ -376,3 +376,40 @@ test("Supports Non-GST invoices, VOID status, and independent Non-GST numbering 
   await assertSucceeds(gstRef.update({ status: "VOID", updatedAt: updated }));
 });
 
+test("Supports optional recoveryEmail and linkedLocalUserId with length bounds on BusinessProfile", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  const profileRef = aliceDb.collection("users").doc(ALICE_UID).collection("profile").doc("business");
+  const payload = {
+    ...validProfilePayload(ALICE_UID, created),
+    recoveryEmail: "recovery@acmestudio.example",
+    linkedLocalUserId: "MAS_ALICE_01",
+  };
+  await assertSucceeds(profileRef.set(payload));
+  await assertSucceeds(
+    profileRef.update({
+      recoveryEmail: "billing-backup@acmestudio.example",
+      linkedLocalUserId: "MAS_ALICE_02",
+      updatedAt: updated,
+    })
+  );
+
+  // Reject oversized recoveryEmail (> 120 chars)
+  await assertFails(
+    profileRef.update({
+      recoveryEmail: "a".repeat(121),
+      updatedAt: updated,
+    })
+  );
+
+  // Reject oversized linkedLocalUserId (> 24 chars)
+  await assertFails(
+    profileRef.update({
+      linkedLocalUserId: "U".repeat(25),
+      updatedAt: updated,
+    })
+  );
+});
+

@@ -32,12 +32,14 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Upload
@@ -91,7 +93,10 @@ import com.example.domain.InvoiceTemplate
 import com.example.domain.InvoiceTemplatePreferences
 import com.example.domain.LogoImageHelper
 import com.example.domain.MoneyFormatter
+import com.example.domain.PortableBackupBundle
+import com.example.domain.PortableBackupManager
 import com.example.domain.ValidationUtils
+import com.example.ui.components.PortableBackupImportDialog
 import com.example.ui.components.SyncStatusChip
 import com.example.viewmodel.BillingWorkspaceState
 import com.example.worker.RecurringReminderWorker
@@ -108,11 +113,16 @@ fun SettingsScreen(
     onSaveTaxPreset: (TaxPreset) -> Unit,
     onDeleteTaxPreset: (String) -> Unit,
     onChangeLocalPassword: (currentPassword: String, newPassword: String, onResult: (String?) -> Unit) -> Unit,
-    onConnectGoogle: () -> Unit,
+    onToggleCloudBackup: (enable: Boolean) -> Unit,
+    onUpdateRecoveryEmail: (String) -> Unit,
+    onRestorePortableBackup: (bundle: PortableBackupBundle, onDone: (Boolean) -> Unit) -> Unit,
     onOpenAuth: () -> Unit,
     onResetGuestData: () -> Unit,
     onSignOut: () -> Unit,
     onMessage: (String) -> Unit,
+    cloudConsentGrantedAtMillis: Long? = null,
+    lastCloudSyncMillis: Long = 0L,
+    isBackupTransitioning: Boolean = false,
     updateUiState: AppUpdateUiState = AppUpdateUiState.Idle,
     updateManifestUrl: String = "",
     onSaveUpdateManifestUrl: (String) -> Unit = {},
@@ -148,10 +158,16 @@ fun SettingsScreen(
     var logoBase64 by remember(p.updatedAt) { mutableStateOf(p.logoBase64) }
     var watermarkEnabled by remember(p.updatedAt) { mutableStateOf(p.watermarkEnabled) }
     var recurringRemindersEnabled by remember(p.updatedAt) { mutableStateOf(p.recurringRemindersEnabled) }
+    var recoveryEmail by remember(p.updatedAt, userEmail) {
+        mutableStateOf(p.recoveryEmail.ifBlank { p.email }.ifBlank { userEmail.orEmpty() })
+    }
 
     var showAddPresetDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showResetGuestConfirm by remember { mutableStateOf(false) }
+    var pendingRestoreBundle by remember { mutableStateOf<PortableBackupBundle?>(null) }
+    var isRestoringBackup by remember { mutableStateOf(false) }
+    var isExportingBackup by remember { mutableStateOf(false) }
     var selectedDefaultTemplate by remember {
         mutableStateOf(InvoiceTemplatePreferences.getDefaultTemplate(context))
     }
@@ -173,6 +189,22 @@ fun SettingsScreen(
                     } else {
                         onMessage("Could not process logo image. Please choose a smaller PNG or JPG.")
                     }
+                }
+            }
+        }
+    }
+
+    // Zero-permission Storage Access Framework picker for .json backup restore
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val parsed = PortableBackupManager.readBackupFromUri(context, uri)
+                parsed.onSuccess { bundle ->
+                    pendingRestoreBundle = bundle
+                }.onFailure { err ->
+                    onMessage(err.localizedMessage ?: "Could not read backup JSON file")
                 }
             }
         }
@@ -265,8 +297,12 @@ fun SettingsScreen(
             signatoryLabel = signatoryLabel.trim().ifBlank { "Authorised Signature" },
             logoBase64 = logoBase64,
             watermarkEnabled = watermarkEnabled,
-            recurringRemindersEnabled = recurringRemindersEnabled
+            recurringRemindersEnabled = recurringRemindersEnabled,
+            recoveryEmail = recoveryEmail.trim().ifBlank { email.trim() }
         )
+        if (updated.recoveryEmail.isNotBlank()) {
+            onUpdateRecoveryEmail(updated.recoveryEmail)
+        }
         RecurringReminderWorker.schedulePeriodicReminders(context, recurringRemindersEnabled)
         onSaveProfile(updated)
     }
@@ -838,149 +874,264 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Account & Cloud Sync Card
+            // 5. Cloud Backup & Data Recovery Card
             item {
                 val policy = workspace.accessPolicy
-                SettingsCard(title = "Account & Cloud Sync") {
-                    when {
-                        policy.isCloudSynced -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CloudDone,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                val recoveryEmailErr = ValidationUtils.validateEmail(recoveryEmail, required = false)
+
+                SettingsCard(title = "Cloud Backup & Data Recovery") {
+                    if (policy.isGuest) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Guest Mode (Unregistered — Device Only)",
+                                    style = MaterialTheme.typography.titleSmall
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = userEmail ?: "Signed in with Google",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = "Offline-first Cloud Sync active. Invoices, customers, and settings sync automatically across devices.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                Text(
+                                    text = "Capped at ${policy.maxInvoices} invoices & ${policy.maxCustomers} customers. Server backup is unavailable for unregistered guest sessions.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("sign_out_btn"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
+                        }
+                        Button(
+                            onClick = onOpenAuth,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_guest_signin_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign In / Create User ID for Backup")
+                        }
+                        OutlinedButton(
+                            onClick = { showResetGuestConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_reset_guest_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Clear Local Guest Data")
+                        }
+                    } else {
+                        // Registered Account Identity (Google OR User ID)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (policy.isCloudSynced) Icons.Filled.CloudDone else Icons.Filled.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        !policy.localUserId.isNullOrBlank() -> "User ID: ${policy.localUserId}"
+                                        !userEmail.isNullOrBlank() -> userEmail
+                                        else -> "Signed in with Google"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
                                 )
-                            ) {
-                                Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Sign Out")
+                                Text(
+                                    text = when {
+                                        !policy.localUserId.isNullOrBlank() && !userEmail.isNullOrBlank() ->
+                                            "Linked backup email: $userEmail"
+                                        policy.isCloudSynced ->
+                                            "Cloud Backup active — safe across uninstall & phone changes."
+                                        else ->
+                                            "Cloud Backup is OFF by default — all bills stay on this device until you turn it on."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
 
-                        policy.isGuest -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        if (!policy.localUserId.isNullOrBlank() && isUsingDefaultLocalPassword) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary
+                                Text(
+                                    text = "Tip: You are using the sample password for ${policy.localUserId}. Update it below to personalize your local security.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(10.dp)
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Guest Mode (Offline Preview)",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = "Capped at ${policy.maxInvoices} invoices & ${policy.maxCustomers} customers. Local guest bills stay completely separate from your Google Cloud account.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = onOpenAuth,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_guest_signin_btn"),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Sign In / Create Account")
-                            }
-                            OutlinedButton(
-                                onClick = { showResetGuestConfirm = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_reset_guest_btn"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                )
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Clear Local Guest Data")
                             }
                         }
 
-                        else -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        // Explicit Opt-In Cloud Backup Switch (Disabled by Default)
+                        Surface(
+                            color = if (policy.isCloudSynced) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Offline Account: ${policy.localUserId.orEmpty()}",
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        text = "Unlimited on-device billing and recurring alerts. Stored privately on this device.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (isUsingDefaultLocalPassword) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Cloud Server Backup",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (policy.isCloudSynced) {
+                                                "ON • Syncs profile, clients, GST & Non-GST bills, and schedules."
+                                            } else {
+                                                "OFF • Data is NOT sent to servers (on-device only)."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = policy.isCloudSynced,
+                                        enabled = !isBackupTransitioning,
+                                        onCheckedChange = onToggleCloudBackup,
+                                        modifier = Modifier.testTag("settings_cloud_backup_switch")
+                                    )
+                                }
+
+                                val statusStamp = lastCloudSyncMillis.takeIf { it > 0L } ?: cloudConsentGrantedAtMillis
+                                if (policy.isCloudSynced && statusStamp != null && statusStamp > 0L) {
+                                    val formatted = java.text.SimpleDateFormat(
+                                        "dd MMM yyyy, hh:mm a",
+                                        java.util.Locale.getDefault()
+                                    ).format(java.util.Date(statusStamp))
                                     Text(
-                                        text = "Tip: You are using the sample password for ${policy.localUserId.orEmpty()}. Update it below to personalize your local security.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(10.dp)
+                                        text = "Last backed up: $formatted",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
-                            Button(
-                                onClick = onConnectGoogle,
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        // Billing Email Portable Backup & Restore
+                        Text(
+                            text = "Billing Email Backup & Recovery",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Use your billing email as a recovery copy. Send a portable backup file to your inbox or restore from any saved .json backup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        OutlinedTextField(
+                            value = recoveryEmail,
+                            onValueChange = { recoveryEmail = it.take(120) },
+                            label = { Text("Billing / Recovery Email") },
+                            placeholder = { Text(ValidationUtils.Placeholders.EMAIL) },
+                            isError = recoveryEmailErr != null,
+                            supportingText = recoveryEmailErr?.let { { Text(it) } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_recovery_email_input")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (recoveryEmailErr != null) {
+                                        onMessage(recoveryEmailErr)
+                                        return@OutlinedButton
+                                    }
+                                    val targetEmail = recoveryEmail.trim().ifBlank { email.trim() }.ifBlank { userEmail.orEmpty() }
+                                    if (targetEmail.isNotBlank()) {
+                                        onUpdateRecoveryEmail(targetEmail)
+                                    }
+                                    scope.launch {
+                                        isExportingBackup = true
+                                        val bundle = PortableBackupManager.buildBundleFromWorkspace(
+                                            workspace = workspace,
+                                            billingEmail = targetEmail,
+                                            accountLabel = policy.localUserId ?: userEmail.orEmpty()
+                                        )
+                                        val uriRes = PortableBackupManager.writeBackupToShareFile(context, bundle)
+                                        isExportingBackup = false
+                                        uriRes.onSuccess { uri ->
+                                            val launched = PortableBackupManager.launchEmailBackupIntent(
+                                                context = context,
+                                                recipientEmail = targetEmail,
+                                                backupUri = uri,
+                                                bundle = bundle
+                                            )
+                                            if (!launched) {
+                                                onMessage("No email or share app found to send the backup file")
+                                            }
+                                        }.onFailure { err ->
+                                            onMessage("Could not prepare backup: ${err.localizedMessage}")
+                                        }
+                                    }
+                                },
+                                enabled = !isExportingBackup && !isRestoringBackup,
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .height(48.dp)
-                                    .testTag("settings_connect_google_btn"),
+                                    .testTag("settings_email_backup_btn"),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Switch to Google Cloud Sync")
+                                Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isExportingBackup) "Preparing..." else "Email Backup")
                             }
+
+                            OutlinedButton(
+                                onClick = {
+                                    backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                enabled = !isExportingBackup && !isRestoringBackup,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_restore_backup_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Restore File")
+                            }
+                        }
+
+                        if (!policy.localUserId.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = { showChangePasswordDialog = true },
                                 modifier = Modifier
@@ -993,21 +1144,22 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("Change Local Password")
                             }
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("sign_out_btn"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error
-                                )
-                            ) {
-                                Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Sign Out of Local Account")
-                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("sign_out_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Icon(Icons.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (!policy.localUserId.isNullOrBlank()) "Sign Out of User ID" else "Sign Out")
                         }
                     }
                 }
@@ -1176,6 +1328,25 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetGuestConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingRestoreBundle?.let { bundle ->
+        PortableBackupImportDialog(
+            bundle = bundle,
+            isRestoring = isRestoringBackup,
+            onConfirmRestore = {
+                isRestoringBackup = true
+                onRestorePortableBackup(bundle) { _ ->
+                    isRestoringBackup = false
+                    pendingRestoreBundle = null
+                }
+            },
+            onDismiss = {
+                if (!isRestoringBackup) {
+                    pendingRestoreBundle = null
+                }
             }
         )
     }

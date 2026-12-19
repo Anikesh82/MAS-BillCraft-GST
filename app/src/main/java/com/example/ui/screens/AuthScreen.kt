@@ -75,6 +75,8 @@ import com.example.auth.LocalCredentialManager
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.WorkspaceAccessPolicy
+import com.example.domain.CloudSyncConsentManager
+import com.example.ui.components.CloudSyncConsentDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +84,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun AuthScreen(
     credentialManagerLocal: LocalCredentialManager,
+    consentManager: CloudSyncConsentManager,
     allowAutoGoogleSignIn: Boolean,
     onGoogleAuthSuccess: () -> Unit,
     onLocalAuthSuccess: (String) -> Unit,
@@ -216,10 +219,11 @@ fun AuthScreen(
                 }
             }
 
-            // 1. Primary Cloud Sync — Sign in with Google
+            // 1. Primary Google Sign-In (Cloud Backup starts OFF by default until user opts in)
             Button(
                 onClick = {
                     errorMessage = null
+                    consentManager.clearPendingPreAuthConsent()
                     isGoogleSigningIn = true
                     onGoogleSignInClicked(
                         context = context,
@@ -268,11 +272,20 @@ fun AuthScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Sign in with Google (Cloud Sync)",
+                        text = "Sign in with Google",
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = "Cloud Backup stays OFF by default for all sign-in methods until you turn it on in Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
 
             Spacer(Modifier.height(16.dp))
 
@@ -417,7 +430,7 @@ fun AuthScreen(
                     }
 
                     Text(
-                        text = "Runs completely offline on this device. Link Google Sign-In anytime in Settings for multi-device cloud backup.",
+                        text = "Starts offline on this device. Enable Cloud Backup & recovery email anytime in Settings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -455,7 +468,7 @@ fun AuthScreen(
             Spacer(Modifier.height(8.dp))
 
             Text(
-                text = "Guest Mode works immediately offline — capped at ${WorkspaceAccessPolicy.GUEST_MAX_INVOICES} invoices & ${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS} customers (kept separate from Google Cloud).",
+                text = "Guest Mode works immediately offline — capped at ${WorkspaceAccessPolicy.GUEST_MAX_INVOICES} invoices & ${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS} customers (server backup disabled).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

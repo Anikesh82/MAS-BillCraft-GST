@@ -1,10 +1,110 @@
 import {
   BusinessProfile,
+  ClientRef,
   CurrencyMeta,
   DraftBill,
   InvoiceRecord,
   SUPPORTED_CURRENCIES,
 } from './types';
+
+export interface FormattedClientBlock {
+  accountName: string;
+  registeredAddress: string;
+  distinctShippingAddress: string | null;
+  pan: string;
+  gstNo: string;
+}
+
+const ACCOUNT_LABEL_RE =
+  /^(?:ref\s*to|account\s*name|client\s*name|billed\s*to|bill\s*to|customer\s*name)\s*[:\-–—]+\s*/i;
+const REG_LABEL_RE =
+  /^(?:registered\s*address|reg\.?\s*address|billing\s*address|address)\s*[:\-–—]+\s*/i;
+const SHIP_LABEL_RE =
+  /^(?:shipping\s*address|ship\s*to|delivery\s*address|address)\s*[:\-–—]+\s*/i;
+const PAN_LABEL_RE = /^(?:pan\s*(?:no\.?)?)\s*[:\-–—]+\s*/i;
+const GST_LABEL_RE = /^(?:g\.?s\.?t\.?\s*(?:in|no\.?)?)\s*[:\-–—]+\s*/i;
+
+function collapseSpaces(val: string): string {
+  return val.trim().replace(/[ \t\u00A0]+/g, ' ');
+}
+
+function stripLeadingLabels(raw: string, regex: RegExp): string {
+  let current = collapseSpaces(raw);
+  for (let i = 0; i < 2; i += 1) {
+    const next = current.replace(regex, '').trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function normalizeForCompare(val: string): string {
+  return val.toLowerCase().replace(/[\p{P}\p{Z}\s]+/gu, '');
+}
+
+function escapeRegExp(val: string): string {
+  return val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function cleanAddress(raw: string, labelRegex: RegExp, clientName: string): string {
+  if (!raw || !raw.trim()) return '';
+  let lines = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => collapseSpaces(line))
+    .filter(Boolean);
+
+  if (lines.length === 0) return '';
+
+  const firstCleaned = stripLeadingLabels(lines[0], labelRegex);
+  lines = firstCleaned ? [firstCleaned, ...lines.slice(1)] : lines.slice(1);
+  if (lines.length === 0) return '';
+
+  if (clientName) {
+    const normClient = normalizeForCompare(clientName);
+    const bareFirst = lines[0].replace(/[,;\-–—:]+$/g, '').trim();
+    if (normalizeForCompare(bareFirst) === normClient) {
+      lines = lines.slice(1);
+    } else {
+      const prefixRe = new RegExp(`^${escapeRegExp(clientName)}\\s*[,;:\\-–—]+\\s*`, 'i');
+      const stripped = lines[0].replace(prefixRe, '').trim();
+      if (stripped !== lines[0]) {
+        lines = stripped ? [stripped, ...lines.slice(1)] : lines.slice(1);
+      }
+    }
+  }
+
+  if (lines.length === 0) return '';
+  const afterName = stripLeadingLabels(lines[0], labelRegex);
+  lines = afterName ? [afterName, ...lines.slice(1)] : lines.slice(1);
+  if (lines.length === 0) return '';
+
+  const cleaned = lines
+    .map((line, idx) => (idx < lines.length - 1 ? line.replace(/,+$/g, '').trim() : line.trim()))
+    .filter(Boolean);
+  return collapseSpaces(cleaned.join(', '));
+}
+
+export function formatClientBlock(
+  ref: Pick<ClientRef, 'accountName' | 'registeredAddress' | 'shippingAddress' | 'pan' | 'gstNo'>
+): FormattedClientBlock {
+  const accountName = stripLeadingLabels(ref.accountName || '', ACCOUNT_LABEL_RE);
+  const registeredAddress = cleanAddress(ref.registeredAddress || '', REG_LABEL_RE, accountName);
+  const cleanedShipping = cleanAddress(ref.shippingAddress || '', SHIP_LABEL_RE, accountName);
+  const regNorm = normalizeForCompare(registeredAddress);
+  const shipNorm = normalizeForCompare(cleanedShipping);
+  const distinctShippingAddress =
+    cleanedShipping && (!regNorm || shipNorm !== regNorm) ? cleanedShipping : null;
+
+  return {
+    accountName,
+    registeredAddress,
+    distinctShippingAddress,
+    pan: stripLeadingLabels(ref.pan || '', PAN_LABEL_RE).toUpperCase(),
+    gstNo: stripLeadingLabels(ref.gstNo || '', GST_LABEL_RE).toUpperCase(),
+  };
+}
 
 export function getCurrencyMeta(code: string): CurrencyMeta {
   return (

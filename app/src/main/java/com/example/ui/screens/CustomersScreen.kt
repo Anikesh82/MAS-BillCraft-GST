@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.Customer
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
+import com.example.domain.ClientDisplayFormatter
 import com.example.domain.CurrencyCatalog
 import com.example.domain.MoneyFormatter
 import com.example.domain.ValidationUtils
@@ -430,8 +431,13 @@ private fun CustomerDetailView(
                             if (customer.registeredAddress.isNotBlank()) {
                                 DetailRow("Registered Address", customer.registeredAddress)
                             }
-                            if (customer.shippingAddress.isNotBlank()) {
-                                DetailRow("Shipping Address", customer.shippingAddress)
+                            val distinctShip = ClientDisplayFormatter.distinctShippingAddress(
+                                registeredRaw = customer.registeredAddress,
+                                shippingRaw = customer.shippingAddress,
+                                clientName = customer.accountName
+                            )
+                            if (!distinctShip.isNullOrBlank()) {
+                                DetailRow("Shipping Address", distinctShip)
                             }
                             if (customer.phone.isNotBlank()) {
                                 DetailRow("Phone", customer.phone)
@@ -560,7 +566,13 @@ private fun CustomerEditorDialog(
     var accountName by remember { mutableStateOf(existing?.accountName.orEmpty()) }
     var regAddress by remember { mutableStateOf(existing?.registeredAddress.orEmpty()) }
     var shipAddress by remember { mutableStateOf(existing?.shippingAddress.orEmpty()) }
-    var sameAsReg by remember { mutableStateOf(existing != null && existing.shippingAddress == existing.registeredAddress && existing.registeredAddress.isNotBlank()) }
+    var sameAsReg by remember {
+        mutableStateOf(
+            existing != null &&
+                (existing.shippingAddress.isBlank() ||
+                    ClientDisplayFormatter.addressesMatch(existing.registeredAddress, existing.shippingAddress))
+        )
+    }
     var pan by remember { mutableStateOf(existing?.panNumber.orEmpty()) }
     var gst by remember { mutableStateOf(existing?.gstNumber.orEmpty()) }
     var phone by remember { mutableStateOf(existing?.phone.orEmpty()) }
@@ -710,7 +722,14 @@ private fun CustomerEditorDialog(
                                 userId = existing?.userId.orEmpty(),
                                 accountName = accountName.trim(),
                                 registeredAddress = regAddress.trim(),
-                                shippingAddress = if (sameAsReg) regAddress.trim() else shipAddress.trim(),
+                                shippingAddress = if (
+                                    sameAsReg ||
+                                    ClientDisplayFormatter.addressesMatch(regAddress, shipAddress)
+                                ) {
+                                    ""
+                                } else {
+                                    shipAddress.trim()
+                                },
                                 panNumber = pan.trim().uppercase(),
                                 gstNumber = gst.trim().uppercase(),
                                 phone = phone.trim(),

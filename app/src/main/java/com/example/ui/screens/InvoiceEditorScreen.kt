@@ -75,6 +75,7 @@ import com.example.data.Invoice
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceStatus
 import com.example.data.RecurringSchedule
+import com.example.domain.ClientDisplayFormatter
 import com.example.domain.CurrencyCatalog
 import com.example.domain.GstTaxCalculator
 import com.example.domain.MoneyFormatter
@@ -167,7 +168,25 @@ fun InvoiceEditorScreen(
     var customerShipAddress by remember {
         mutableStateOf(existingInvoice?.customerShippingAddress ?: initialCustomer?.shippingAddress.orEmpty())
     }
-    var sameAsRegistered by remember { mutableStateOf(false) }
+    var sameAsRegistered by remember {
+        mutableStateOf(
+            when {
+                existingInvoice != null ->
+                    existingInvoice.customerShippingAddress.isBlank() ||
+                        ClientDisplayFormatter.addressesMatch(
+                            existingInvoice.customerRegisteredAddress,
+                            existingInvoice.customerShippingAddress
+                        )
+                initialCustomer != null ->
+                    initialCustomer.shippingAddress.isBlank() ||
+                        ClientDisplayFormatter.addressesMatch(
+                            initialCustomer.registeredAddress,
+                            initialCustomer.shippingAddress
+                        )
+                else -> false
+            }
+        )
+    }
     var customerPan by remember {
         mutableStateOf(existingInvoice?.customerPan ?: initialCustomer?.panNumber.orEmpty())
     }
@@ -349,7 +368,14 @@ fun InvoiceEditorScreen(
             customerId = selectedCustomerId,
             customerName = customerName.trim(),
             customerRegisteredAddress = customerRegAddress.trim(),
-            customerShippingAddress = if (sameAsRegistered) customerRegAddress.trim() else customerShipAddress.trim(),
+            customerShippingAddress = if (
+                sameAsRegistered ||
+                ClientDisplayFormatter.addressesMatch(customerRegAddress, customerShipAddress)
+            ) {
+                ""
+            } else {
+                customerShipAddress.trim()
+            },
             customerPan = customerPan.trim().uppercase(),
             customerGst = if (isNonGst) "" else customerGst.trim().uppercase(),
             customerPhone = customerPhone.trim(),
@@ -1031,7 +1057,11 @@ fun InvoiceEditorScreen(
                                     customerName = cust.accountName
                                     customerRegAddress = cust.registeredAddress
                                     customerShipAddress = cust.shippingAddress
-                                    sameAsRegistered = cust.shippingAddress.isBlank() || cust.shippingAddress == cust.registeredAddress
+                                    sameAsRegistered = cust.shippingAddress.isBlank() ||
+                                        ClientDisplayFormatter.addressesMatch(
+                                            cust.registeredAddress,
+                                            cust.shippingAddress
+                                        )
                                     customerPan = cust.panNumber
                                     customerGst = cust.gstNumber
                                     customerPhone = cust.phone

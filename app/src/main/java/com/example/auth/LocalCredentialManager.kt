@@ -9,8 +9,18 @@ import javax.crypto.spec.SecretKeySpec
 sealed interface SessionMode {
     data object Unauthenticated : SessionMode
     data object GuestLocal : SessionMode
-    data class LocalAccount(val userId: String) : SessionMode
-    data class GoogleCloud(val uid: String, val email: String?) : SessionMode
+    data class LocalAccount(
+        val userId: String,
+        val cloudUid: String? = null,
+        val cloudEmail: String? = null,
+        val cloudBackupEnabled: Boolean = false
+    ) : SessionMode
+
+    data class GoogleCloud(
+        val uid: String,
+        val email: String?,
+        val cloudBackupEnabled: Boolean = false
+    ) : SessionMode
 }
 
 sealed interface ActiveLocalSession {

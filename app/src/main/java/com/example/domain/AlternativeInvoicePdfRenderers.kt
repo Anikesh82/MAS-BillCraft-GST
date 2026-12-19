@@ -128,6 +128,7 @@ internal object AlternativeInvoicePdfRenderers {
         )
 
         // 2. Client & Shipping Two-Column Band
+        val clientBlock = ClientDisplayFormatter.format(invoice)
         var cursorY = headerBottom + 22f
         val leftX = 36f
         val midX = 320f
@@ -142,27 +143,36 @@ internal object AlternativeInvoicePdfRenderers {
         )
         cursorY += 15f
 
-        canvas.drawText(invoice.customerName.ifBlank { "Client Name" }, leftX, cursorY, bodyBold)
+        canvas.drawText(clientBlock.displayName.ifBlank { "Client Name" }, leftX, cursorY, bodyBold)
         var leftY = cursorY + 13f
-        for (line in wrapText(invoice.customerRegisteredAddress, bodyPaint, 260f).take(3)) {
+        for (line in wrapText(clientBlock.registeredAddress, bodyPaint, 260f).take(3)) {
             canvas.drawText(line, leftX, leftY, bodyPaint)
             leftY += 12f
         }
 
         var rightY = cursorY
-        if (!invoice.isNonGst && invoice.customerGst.isNotBlank()) {
-            canvas.drawText("GSTIN: ${invoice.customerGst}", midX, rightY, bodyBold)
+        if (!invoice.isNonGst && clientBlock.gst.isNotBlank()) {
+            canvas.drawText("GSTIN: ${clientBlock.gst}", midX, rightY, bodyBold)
             rightY += 13f
         }
-        if (invoice.customerPan.isNotBlank()) {
-            canvas.drawText("PAN: ${invoice.customerPan}", midX, rightY, bodyPaint)
+        if (clientBlock.pan.isNotBlank()) {
+            canvas.drawText("PAN: ${clientBlock.pan}", midX, rightY, bodyPaint)
             rightY += 13f
         }
-        if (invoice.customerShippingAddress.isNotBlank()) {
-            for (line in wrapText("Ship to: ${invoice.customerShippingAddress}", bodyPaint, 235f).take(3)) {
+        val distinctShipping = clientBlock.distinctShippingAddress
+        if (!distinctShipping.isNullOrBlank()) {
+            for (line in wrapText("Ship to: $distinctShipping", bodyPaint, 235f).take(3)) {
                 canvas.drawText(line, midX, rightY, bodyPaint)
                 rightY += 12f
             }
+        } else if (clientBlock.registeredAddress.isNotBlank()) {
+            canvas.drawText(
+                "Same as registered address",
+                midX,
+                rightY,
+                Paint(bodyPaint).apply { color = mutedSlate }
+            )
+            rightY += 13f
         }
 
         cursorY = maxOf(leftY, rightY) + 14f
@@ -383,25 +393,27 @@ internal object AlternativeInvoicePdfRenderers {
         canvas.drawLine(leftX, 112f, rightX, 112f, rulePaint)
 
         // Client Details
+        val clientBlock = ClientDisplayFormatter.format(invoice)
         var y = 132f
         canvas.drawText("BILL TO", leftX, y, labelPaint)
         y += 14f
-        canvas.drawText(invoice.customerName.ifBlank { "Client Name" }, leftX, y, bodyBold)
+        canvas.drawText(clientBlock.displayName.ifBlank { "Client Name" }, leftX, y, bodyBold)
         y += 13f
-        for (line in wrapText(invoice.customerRegisteredAddress, bodyPaint, 320f).take(2)) {
+        for (line in wrapText(clientBlock.registeredAddress, bodyPaint, 320f).take(3)) {
             canvas.drawText(line, leftX, y, bodyPaint)
             y += 12f
         }
         val taxMeta = listOfNotNull(
-            invoice.customerGst.takeIf { !invoice.isNonGst && it.isNotBlank() }?.let { "GSTIN: $it" },
-            invoice.customerPan.takeIf { it.isNotBlank() }?.let { "PAN: $it" }
+            clientBlock.gst.takeIf { !invoice.isNonGst && it.isNotBlank() }?.let { "GSTIN: $it" },
+            clientBlock.pan.takeIf { it.isNotBlank() }?.let { "PAN: $it" }
         ).joinToString("   •   ")
         if (taxMeta.isNotBlank()) {
             canvas.drawText(taxMeta, leftX, y, bodyBold)
             y += 13f
         }
-        if (invoice.customerShippingAddress.isNotBlank()) {
-            canvas.drawText("Shipping: ${invoice.customerShippingAddress.take(78)}", leftX, y, Paint(bodyPaint).apply { color = mutedSlate; textSize = 8.6f })
+        val distinctShipping = clientBlock.distinctShippingAddress
+        if (!distinctShipping.isNullOrBlank()) {
+            canvas.drawText("Shipping: ${distinctShipping.take(78)}", leftX, y, Paint(bodyPaint).apply { color = mutedSlate; textSize = 8.6f })
             y += 13f
         }
 

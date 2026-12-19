@@ -38,18 +38,27 @@ data class WorkspaceAccessPolicy(
             allowRecurring = false
         )
 
-        fun localAccount(userId: String): WorkspaceAccessPolicy = WorkspaceAccessPolicy(
-            tierLabel = "Offline Account",
+        fun localAccount(userId: String, isCloudSynced: Boolean = false): WorkspaceAccessPolicy = WorkspaceAccessPolicy(
+            tierLabel = if (isCloudSynced) "User ID • Cloud Backup" else "User ID • Backup Off",
             isGuest = false,
-            isCloudSynced = false,
+            isCloudSynced = isCloudSynced,
             maxInvoices = null,
             maxCustomers = null,
             allowRecurring = true,
             localUserId = userId
         )
 
+        fun googleOffline(): WorkspaceAccessPolicy = WorkspaceAccessPolicy(
+            tierLabel = "Google • Backup Off",
+            isGuest = false,
+            isCloudSynced = false,
+            maxInvoices = null,
+            maxCustomers = null,
+            allowRecurring = true
+        )
+
         fun googleCloud(): WorkspaceAccessPolicy = WorkspaceAccessPolicy(
-            tierLabel = "Google Cloud Sync",
+            tierLabel = "Cloud Backup Active",
             isGuest = false,
             isCloudSynced = true,
             maxInvoices = null,

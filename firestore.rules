@@ -75,6 +75,8 @@ service cloud.firestore {
              (!('logoBase64' in data) || isValidString(data.logoBase64, 0, 250000)) &&
              data.watermarkEnabled is bool &&
              data.recurringRemindersEnabled is bool &&
+             (!('recoveryEmail' in data) || isValidString(data.recoveryEmail, 0, 120)) &&
+             (!('linkedLocalUserId' in data) || isValidString(data.linkedLocalUserId, 0, 24)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -195,6 +197,7 @@ service cloud.firestore {
                            'defaultCurrency', 'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
                            'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
                            'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
+                           'recoveryEmail', 'linkedLocalUserId',
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidBusinessProfile(incoming(), userId);
@@ -212,6 +215,7 @@ service cloud.firestore {
                              'defaultCurrency', 'defaultTax1Label', 'defaultTax1Rate', 'defaultTax2Label',
                              'defaultTax2Rate', 'useDualTax', 'terms', 'signatoryLabel',
                              'logoBase64', 'watermarkEnabled', 'recurringRemindersEnabled',
+                             'recoveryEmail', 'linkedLocalUserId',
                              'updatedAt'
                            ])
                          );

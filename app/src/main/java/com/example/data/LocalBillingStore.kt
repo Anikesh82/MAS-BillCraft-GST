@@ -15,7 +15,7 @@ import java.io.File
 import java.util.Date
 import java.util.UUID
 
-private data class LocalWorkspaceSnapshot(
+data class LocalWorkspaceSnapshot(
     val profile: BusinessProfile? = null,
     val customers: List<Customer> = emptyList(),
     val invoices: List<Invoice> = emptyList(),
@@ -85,6 +85,8 @@ class LocalBillingStore(
             terms = sanitizedTerms,
             signatoryLabel = profile.signatoryLabel.trim().ifEmpty { "Authorised Signature" }.take(80),
             logoBase64 = profile.logoBase64.take(250_000),
+            recoveryEmail = profile.recoveryEmail.trim().take(120),
+            linkedLocalUserId = profile.linkedLocalUserId.trim().uppercase().take(24),
             createdAt = current.profile?.createdAt ?: now,
             updatedAt = now
         )
@@ -341,6 +343,15 @@ class LocalBillingStore(
             }
         }
 
+    suspend fun getSnapshot(): LocalWorkspaceSnapshot = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            stateFlow.value
+        }
+    }
+
+    suspend fun replaceSnapshot(snapshot: LocalWorkspaceSnapshot): Result<Unit> =
+        updateSnapshot { snapshot to Unit }
+
     private suspend fun <T> updateSnapshot(
         transform: (LocalWorkspaceSnapshot) -> Pair<LocalWorkspaceSnapshot, T>
     ): Result<T> = mutex.withLock {
@@ -465,6 +476,8 @@ class LocalBillingStore(
         put("logoBase64", p.logoBase64)
         put("watermarkEnabled", p.watermarkEnabled)
         put("recurringRemindersEnabled", p.recurringRemindersEnabled)
+        put("recoveryEmail", p.recoveryEmail)
+        put("linkedLocalUserId", p.linkedLocalUserId)
         put("updatedAtMillis", p.updatedAt?.toDate()?.time ?: System.currentTimeMillis())
     }
 
@@ -497,6 +510,8 @@ class LocalBillingStore(
             logoBase64 = o.optString("logoBase64", ""),
             watermarkEnabled = o.optBoolean("watermarkEnabled", true),
             recurringRemindersEnabled = o.optBoolean("recurringRemindersEnabled", true),
+            recoveryEmail = o.optString("recoveryEmail", ""),
+            linkedLocalUserId = o.optString("linkedLocalUserId", ""),
             updatedAt = ts
         )
     }

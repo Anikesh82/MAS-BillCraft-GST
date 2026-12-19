@@ -4,6 +4,7 @@ import React from 'react';
 import { BusinessProfile, DraftBill } from '@/lib/types';
 import {
   calculateBillTotals,
+  formatClientBlock,
   formatCompact,
   formatDateDMY,
   formatMoney,
@@ -111,10 +112,11 @@ function ClassicBorderedTemplate({
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
   const companyAddress = profile.address.trim() || 'REGISTERED BUSINESS ADDRESS';
   const isNonGst = Boolean(bill.isNonGst);
+  const client = formatClientBlock(bill.ref);
   const taxParts: string[] = [];
-  if (bill.ref.pan.trim()) taxParts.push(`PAN NO – ${bill.ref.pan.trim().toUpperCase()}`);
-  if (!isNonGst && bill.ref.gstNo.trim()) {
-    taxParts.push(`GST NO – ${bill.ref.gstNo.trim().toUpperCase()}`);
+  if (client.pan) taxParts.push(`PAN NO – ${client.pan}`);
+  if (!isNonGst && client.gstNo) {
+    taxParts.push(`GST NO – ${client.gstNo}`);
   }
 
   const spacerHeight = Math.max(40, 195 - validItems.length * 26);
@@ -146,15 +148,15 @@ function ClassicBorderedTemplate({
           <div className="inv-ref-block">
             <div className="inv-ref-title">Ref to:</div>
             <p className="inv-ref-line">
-              Account Name &ndash; {bill.ref.accountName.trim() || '—'}
+              Account Name &ndash; {client.accountName || '—'}
             </p>
             <p className="inv-ref-line">
-              Registered Address &ndash; {bill.ref.registeredAddress.trim() || '—'}
+              Registered Address &ndash; {client.registeredAddress || '—'}
             </p>
             {taxParts.length > 0 && <p className="inv-ref-line">{taxParts.join(' | ')}</p>}
-            {bill.ref.shippingAddress.trim() && (
+            {client.distinctShippingAddress && (
               <p className="inv-ref-line">
-                Shipping Address &ndash; {bill.ref.shippingAddress.trim()}
+                Shipping Address &ndash; {client.distinctShippingAddress}
               </p>
             )}
           </div>
@@ -357,6 +359,7 @@ function ModernLedgerTemplate({
 }: TemplateRenderProps) {
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
   const isNonGst = Boolean(bill.isNonGst);
+  const client = formatClientBlock(bill.ref);
   return (
     <div className="invoice-sheet-wrap">
       <div className="invoice-paper relative !p-0 overflow-hidden" id="invoicePaper">
@@ -401,16 +404,14 @@ function ModernLedgerTemplate({
                 Billed To
               </div>
               <div className="font-bold text-sm text-ink-950">
-                {bill.ref.accountName.trim() || 'Client Name'}
+                {client.accountName || 'Client Name'}
               </div>
-              {bill.ref.registeredAddress.trim() && (
-                <p className="text-ink-600 mt-1 leading-relaxed">{bill.ref.registeredAddress}</p>
+              {client.registeredAddress && (
+                <p className="text-ink-600 mt-1 leading-relaxed">{client.registeredAddress}</p>
               )}
               <div className="mt-1.5 space-y-0.5 font-mono text-[11px] text-ink-700">
-                {!isNonGst && bill.ref.gstNo.trim() && (
-                  <div>GSTIN: {bill.ref.gstNo.toUpperCase()}</div>
-                )}
-                {bill.ref.pan.trim() && <div>PAN: {bill.ref.pan.toUpperCase()}</div>}
+                {!isNonGst && client.gstNo && <div>GSTIN: {client.gstNo}</div>}
+                {client.pan && <div>PAN: {client.pan}</div>}
               </div>
             </div>
             <div>
@@ -418,9 +419,7 @@ function ModernLedgerTemplate({
                 Shipping / Supply Details
               </div>
               <p className="text-ink-700 leading-relaxed">
-                {bill.ref.shippingAddress.trim() ||
-                  bill.ref.registeredAddress.trim() ||
-                  'Same as registered billing address'}
+                {client.distinctShippingAddress || 'Same as registered billing address'}
               </p>
               <div className="mt-2 text-[11px] text-ink-500">
                 Currency: <strong className="text-ink-900">{bill.currencyCode}</strong>
@@ -579,6 +578,7 @@ function MinimalExecutiveTemplate({
 }: TemplateRenderProps) {
   const companyDisplay = profile.companyName.trim() || 'YOUR COMPANY NAME';
   const isNonGst = Boolean(bill.isNonGst);
+  const client = formatClientBlock(bill.ref);
   return (
     <div className="invoice-sheet-wrap">
       <div className="invoice-paper relative !p-9 bg-white text-ink-950" id="invoicePaper">
@@ -617,23 +617,28 @@ function MinimalExecutiveTemplate({
               Prepared For
             </div>
             <div className="text-sm font-semibold text-ink-950 mt-1">
-              {bill.ref.accountName.trim() || 'Client Name'}
+              {client.accountName || 'Client Name'}
             </div>
-            {bill.ref.registeredAddress.trim() && (
-              <p className="text-ink-600 mt-0.5 leading-relaxed">{bill.ref.registeredAddress}</p>
+            {client.registeredAddress && (
+              <p className="text-ink-600 mt-0.5 leading-relaxed">{client.registeredAddress}</p>
+            )}
+            {client.distinctShippingAddress && (
+              <p className="text-ink-500 mt-1 text-[11px] leading-relaxed">
+                Shipping: {client.distinctShippingAddress}
+              </p>
             )}
           </div>
           <div className="col-span-5 text-right space-y-1 text-[11px] text-ink-600">
-            {!isNonGst && bill.ref.gstNo.trim() && (
+            {!isNonGst && client.gstNo && (
               <div>
                 <span className="text-ink-400">GSTIN:</span>{' '}
-                <span className="font-mono text-ink-900">{bill.ref.gstNo.toUpperCase()}</span>
+                <span className="font-mono text-ink-900">{client.gstNo}</span>
               </div>
             )}
-            {bill.ref.pan.trim() && (
+            {client.pan && (
               <div>
                 <span className="text-ink-400">PAN:</span>{' '}
-                <span className="font-mono text-ink-900">{bill.ref.pan.toUpperCase()}</span>
+                <span className="font-mono text-ink-900">{client.pan}</span>
               </div>
             )}
             {bill.dueDate && (

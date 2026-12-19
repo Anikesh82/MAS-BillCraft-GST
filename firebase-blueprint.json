@@ -16,6 +16,8 @@
         "supportEmail": { "type": "string", "description": "Footer support email address" },
         "invoicePrefix": { "type": "string", "description": "Invoice numbering prefix" },
         "nextInvoiceNumber": { "type": "integer", "description": "Next sequential invoice number" },
+        "nonGstPrefix": { "type": "string", "description": "Non-GST invoice numbering prefix" },
+        "nextNonGstInvoiceNumber": { "type": "integer", "description": "Next sequential Non-GST invoice number" },
         "defaultCurrency": { "type": "string", "description": "Default ISO currency code (INR)" },
         "defaultTax1Label": { "type": "string", "description": "Primary tax line label (CGST)" },
         "defaultTax1Rate": { "type": "number", "description": "Primary tax percentage (9.0)" },
@@ -27,6 +29,8 @@
         "logoBase64": { "type": "string", "description": "Optional compressed PNG logo encoded in base64" },
         "watermarkEnabled": { "type": "boolean", "description": "Show centered subtle watermark in PDF invoice table" },
         "recurringRemindersEnabled": { "type": "boolean", "description": "Enable automated recurring billing notifications" },
+        "recoveryEmail": { "type": "string", "description": "Billing recovery email for backup & restore" },
+        "linkedLocalUserId": { "type": "string", "description": "Linked local User ID account identifier" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp)" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp)" }
       },

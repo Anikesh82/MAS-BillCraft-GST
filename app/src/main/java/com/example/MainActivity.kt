@@ -72,6 +72,8 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.data.BillingRepository
 import com.example.data.CapLimitType
+import com.example.data.CloudBackupMigrationHelper
+import com.example.data.CloudMigrationPreview
 import com.example.data.Customer
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
@@ -81,7 +83,12 @@ import com.example.data.WorkspaceAccessPolicy
 import com.example.domain.AppUpdateChecker
 import com.example.domain.AppUpdatePreferences
 import com.example.domain.AppUpdateUiState
+import com.example.domain.CloudSyncConsentManager
 import com.example.ui.components.AppUpdateAvailableDialog
+import com.example.ui.components.CloudSyncConsentDialog
+import com.example.ui.components.DisableCloudBackupDialog
+import com.example.ui.components.LocalToCloudMigrationDialog
+import com.example.ui.components.UserIdCloudBackupSetupDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.DashboardScreen
@@ -135,42 +142,70 @@ private sealed interface ActiveOverlay {
     data class PdfPreview(val invoiceId: String) : ActiveOverlay
 }
 
+private data class PendingCloudMigration(
+    val cloudUid: String,
+    val cloudEmail: String?,
+    val localUserId: String?,
+    val localStoreWorkspaceId: String,
+    val recoveryEmail: String?,
+    val preview: CloudMigrationPreview
+)
+
 @Composable
 private fun AppRoot() {
     val context = LocalContext.current
     val auth = Firebase.auth
     val firebaseUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val localCredentialManager = remember(context) { LocalCredentialManager(context) }
+    val consentManager = remember(context) { CloudSyncConsentManager(context) }
 
     var localSession by remember { mutableStateOf(localCredentialManager.loadActiveSession()) }
     var hasVisitedAuthManually by rememberSaveable { mutableStateOf(false) }
+    var consentTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(firebaseUser?.uid) {
-        if (firebaseUser != null && localSession != ActiveLocalSession.None) {
+        val currentFb = firebaseUser
+        if (currentFb != null && localSession is ActiveLocalSession.Guest) {
             localCredentialManager.clearActiveSession()
             localSession = ActiveLocalSession.None
         }
     }
 
-    val sessionMode: SessionMode = when {
-        firebaseUser != null -> SessionMode.GoogleCloud(
-            uid = firebaseUser!!.uid,
-            email = firebaseUser!!.email
-        )
-        localSession is ActiveLocalSession.LocalUser -> SessionMode.LocalAccount(
-            userId = (localSession as ActiveLocalSession.LocalUser).userId
-        )
-        localSession is ActiveLocalSession.Guest -> SessionMode.GuestLocal
-        else -> SessionMode.Unauthenticated
+    val sessionMode: SessionMode = remember(firebaseUser?.uid, firebaseUser?.email, localSession, consentTick) {
+        when {
+            localSession is ActiveLocalSession.LocalUser -> {
+                val localUid = (localSession as ActiveLocalSession.LocalUser).userId
+                val linkedCloudUid = consentManager.getLinkedCloudUid(localUid)
+                val fbUid = firebaseUser?.uid
+                val activeCloudUid = if (fbUid != null && fbUid == linkedCloudUid) fbUid else null
+                val backupEnabled = activeCloudUid != null &&
+                    consentManager.isLocalCloudBackupActive(localUid) &&
+                    consentManager.isConsentedForUser(activeCloudUid)
+                SessionMode.LocalAccount(
+                    userId = localUid,
+                    cloudUid = activeCloudUid ?: linkedCloudUid,
+                    cloudEmail = if (activeCloudUid != null) firebaseUser?.email else null,
+                    cloudBackupEnabled = backupEnabled
+                )
+            }
+            firebaseUser != null -> SessionMode.GoogleCloud(
+                uid = firebaseUser!!.uid,
+                email = firebaseUser!!.email,
+                cloudBackupEnabled = consentManager.isConsentedForUser(firebaseUser!!.uid)
+            )
+            localSession is ActiveLocalSession.Guest -> SessionMode.GuestLocal
+            else -> SessionMode.Unauthenticated
+        }
     }
 
     when (sessionMode) {
         SessionMode.Unauthenticated -> {
             AuthScreen(
                 credentialManagerLocal = localCredentialManager,
-                allowAutoGoogleSignIn = !hasVisitedAuthManually,
+                consentManager = consentManager,
+                allowAutoGoogleSignIn = !hasVisitedAuthManually && consentManager.hasAnyConsentedUser(),
                 onGoogleAuthSuccess = {
-                    // Firebase authStateFlow updates automatically; keep guest/local data isolated
+                    // Firebase authStateFlow updates automatically; starts with Cloud Backup OFF by default
                 },
                 onLocalAuthSuccess = { userId ->
                     localSession = ActiveLocalSession.LocalUser(userId)
@@ -186,8 +221,16 @@ private fun AppRoot() {
         is SessionMode.LocalAccount,
         SessionMode.GuestLocal -> {
             val sessionKey = when (sessionMode) {
-                is SessionMode.GoogleCloud -> "google_${sessionMode.uid}"
-                is SessionMode.LocalAccount -> "local_${sessionMode.userId}"
+                is SessionMode.GoogleCloud -> if (sessionMode.cloudBackupEnabled) {
+                    "google_cloud_${sessionMode.uid}"
+                } else {
+                    "google_local_${sessionMode.uid}"
+                }
+                is SessionMode.LocalAccount -> if (sessionMode.cloudBackupEnabled && !sessionMode.cloudUid.isNullOrBlank()) {
+                    "local_cloud_${sessionMode.userId}_${sessionMode.cloudUid}"
+                } else {
+                    "local_offline_${sessionMode.userId}"
+                }
                 SessionMode.GuestLocal -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
                 SessionMode.Unauthenticated -> "unauth"
             }
@@ -197,6 +240,8 @@ private fun AppRoot() {
                     sessionMode = sessionMode,
                     sessionKey = sessionKey,
                     localCredentialManager = localCredentialManager,
+                    consentManager = consentManager,
+                    onConsentStateChanged = { consentTick++ },
                     onRequestAuthScreen = {
                         hasVisitedAuthManually = true
                         localCredentialManager.clearActiveSession()
@@ -213,6 +258,8 @@ private fun BillingWorkspaceShell(
     sessionMode: SessionMode,
     sessionKey: String,
     localCredentialManager: LocalCredentialManager,
+    consentManager: CloudSyncConsentManager,
+    onConsentStateChanged: () -> Unit,
     onRequestAuthScreen: () -> Unit
 ) {
     val context = LocalContext.current
@@ -221,21 +268,47 @@ private fun BillingWorkspaceShell(
 
     val accessPolicy = remember(sessionMode) {
         when (sessionMode) {
-            is SessionMode.GoogleCloud -> WorkspaceAccessPolicy.googleCloud()
-            is SessionMode.LocalAccount -> WorkspaceAccessPolicy.localAccount(sessionMode.userId)
-            SessionMode.GuestLocal -> WorkspaceAccessPolicy.guest()
+            is SessionMode.GoogleCloud -> if (sessionMode.cloudBackupEnabled) {
+                WorkspaceAccessPolicy.googleCloud()
+            } else {
+                WorkspaceAccessPolicy.googleOffline()
+            }
+            is SessionMode.LocalAccount -> WorkspaceAccessPolicy.localAccount(
+                userId = sessionMode.userId,
+                isCloudSynced = sessionMode.cloudBackupEnabled && !sessionMode.cloudUid.isNullOrBlank()
+            )
+            SessionMode.GuestLocal,
             SessionMode.Unauthenticated -> WorkspaceAccessPolicy.guest()
         }
     }
 
-    val workspaceUserId = when (sessionMode) {
+    val localStoreWorkspaceId = remember(sessionMode) {
+        when (sessionMode) {
+            is SessionMode.GoogleCloud -> "google_local_${sessionMode.uid}"
+            is SessionMode.LocalAccount -> "local_${sessionMode.userId}"
+            SessionMode.GuestLocal,
+            SessionMode.Unauthenticated -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
+        }
+    }
+
+    val activeCloudUid = when (sessionMode) {
+        is SessionMode.GoogleCloud -> if (sessionMode.cloudBackupEnabled) sessionMode.uid else null
+        is SessionMode.LocalAccount -> if (sessionMode.cloudBackupEnabled) sessionMode.cloudUid else null
+        else -> null
+    }
+
+    val workspaceUserId = activeCloudUid ?: when (sessionMode) {
         is SessionMode.GoogleCloud -> sessionMode.uid
         is SessionMode.LocalAccount -> sessionMode.userId
-        SessionMode.GuestLocal -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
+        SessionMode.GuestLocal,
         SessionMode.Unauthenticated -> WorkspaceAccessPolicy.GUEST_WORKSPACE_ID
     }
 
-    val userEmail = (sessionMode as? SessionMode.GoogleCloud)?.email
+    val userEmail = when (sessionMode) {
+        is SessionMode.GoogleCloud -> sessionMode.email
+        is SessionMode.LocalAccount -> sessionMode.cloudEmail ?: consentManager.getBillingRecoveryEmail(sessionMode.userId)
+        else -> null
+    }
 
     val viewModel: BillingViewModel = viewModel(
         key = sessionKey,
@@ -244,18 +317,11 @@ private fun BillingWorkspaceShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val dataSource = when (sessionMode) {
-                    is SessionMode.GoogleCloud -> {
-                        val db = BillingRepository.createConfiguredFirestore(app)
-                        BillingRepository(db)
-                    }
-                    is SessionMode.LocalAccount -> {
-                        LocalBillingStore(app, "local_${sessionMode.userId}")
-                    }
-                    SessionMode.GuestLocal,
-                    SessionMode.Unauthenticated -> {
-                        LocalBillingStore(app, WorkspaceAccessPolicy.GUEST_WORKSPACE_ID)
-                    }
+                val dataSource = if (accessPolicy.isCloudSynced && activeCloudUid != null) {
+                    val db = BillingRepository.createConfiguredFirestore(app)
+                    BillingRepository(db)
+                } else {
+                    LocalBillingStore(app, localStoreWorkspaceId)
                 }
                 BillingViewModel(dataSource, workspaceUserId, accessPolicy)
             }
@@ -340,21 +406,100 @@ private fun BillingWorkspaceShell(
         )
     }
 
-    fun launchGoogleUpgrade() {
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = {
-                // Keep guest/local files isolated; Firebase authStateFlow switches to GoogleCloud automatically
-            },
-            onAuthError = { err ->
-                viewModel.showMessage(err)
-            },
-            onAuthCancelled = {
-                // Stay in current workspace cleanly
+    var showGoogleConsentDialog by remember { mutableStateOf(false) }
+    var showUserIdBackupSetupDialog by remember { mutableStateOf(false) }
+    var showDisableBackupDialog by remember { mutableStateOf(false) }
+    var pendingMigration by remember { mutableStateOf<PendingCloudMigration?>(null) }
+    var isBackupTransitioning by remember { mutableStateOf(false) }
+
+    fun activateCloudConsent(
+        cloudUid: String,
+        cloudEmail: String?,
+        localUserId: String?,
+        recoveryEmail: String?
+    ) {
+        consentManager.bindConsentToUser(cloudUid, cloudEmail)
+        if (!localUserId.isNullOrBlank()) {
+            consentManager.linkLocalAccountToCloud(localUserId, cloudUid, recoveryEmail)
+            consentManager.setLocalCloudBackupActive(localUserId, true)
+        }
+        if (!recoveryEmail.isNullOrBlank()) {
+            consentManager.saveBillingRecoveryEmail(localUserId ?: cloudUid, recoveryEmail)
+        }
+        consentManager.setLastSyncMillis(cloudUid)
+        onConsentStateChanged()
+    }
+
+    suspend fun inspectAndPrepareMigration(
+        cloudUid: String,
+        cloudEmail: String?,
+        localUserId: String?,
+        recoveryEmail: String?
+    ) {
+        isBackupTransitioning = true
+        val localStore = LocalBillingStore(context, localStoreWorkspaceId)
+        val db = BillingRepository.createConfiguredFirestore(context)
+        val preview = CloudBackupMigrationHelper.inspectForBackupActivation(localStore, db, cloudUid)
+
+        if (!preview.cloudReachable && preview.local.hasAnyBillingData) {
+            isBackupTransitioning = false
+            pendingMigration = PendingCloudMigration(
+                cloudUid = cloudUid,
+                cloudEmail = cloudEmail,
+                localUserId = localUserId,
+                localStoreWorkspaceId = localStoreWorkspaceId,
+                recoveryEmail = recoveryEmail,
+                preview = preview
+            )
+            return
+        }
+
+        if (preview.local.hasAnyBillingData || preview.cloud.hasAnyBillingData) {
+            isBackupTransitioning = false
+            pendingMigration = PendingCloudMigration(
+                cloudUid = cloudUid,
+                cloudEmail = cloudEmail,
+                localUserId = localUserId,
+                localStoreWorkspaceId = localStoreWorkspaceId,
+                recoveryEmail = recoveryEmail,
+                preview = preview
+            )
+        } else {
+            val repo = BillingRepository(db)
+            CloudBackupMigrationHelper.stampRecoveryMetadataIfNeeded(
+                db = db,
+                repository = repo,
+                uid = cloudUid,
+                recoveryEmail = recoveryEmail,
+                linkedLocalUserId = localUserId
+            )
+            isBackupTransitioning = false
+            activateCloudConsent(cloudUid, cloudEmail, localUserId, recoveryEmail)
+            viewModel.showMessage("Cloud Backup is now ON")
+        }
+    }
+
+    fun startEnableCloudBackupFlow() {
+        when (sessionMode) {
+            is SessionMode.GuestLocal,
+            SessionMode.Unauthenticated -> {
+                viewModel.triggerCapPrompt(CapLimitType.CLOUD_SYNC_LOCKED)
             }
-        )
+            is SessionMode.GoogleCloud -> {
+                showGoogleConsentDialog = true
+            }
+            is SessionMode.LocalAccount -> {
+                showUserIdBackupSetupDialog = true
+            }
+        }
+    }
+
+    fun handleCloudBackupToggle(enable: Boolean) {
+        if (enable) {
+            startEnableCloudBackupFlow()
+        } else {
+            showDisableBackupDialog = true
+        }
     }
 
     fun openNewInvoiceChecked(
@@ -596,7 +741,7 @@ private fun BillingWorkspaceShell(
                                                     openNewInvoiceChecked(prefillRecurring = rec)
                                                 },
                                                 onOpenAuth = onRequestAuthScreen,
-                                                onConnectGoogle = ::launchGoogleUpgrade
+                                                onConnectGoogle = ::startEnableCloudBackupFlow
                                             )
                                         }
 
@@ -681,7 +826,19 @@ private fun BillingWorkspaceShell(
                                                         }
                                                     }
                                                 },
-                                                onConnectGoogle = ::launchGoogleUpgrade,
+                                                onToggleCloudBackup = ::handleCloudBackupToggle,
+                                                onUpdateRecoveryEmail = { updatedEmail ->
+                                                    val keyId = (sessionMode as? SessionMode.LocalAccount)?.userId
+                                                        ?: (sessionMode as? SessionMode.GoogleCloud)?.uid
+                                                    if (!keyId.isNullOrBlank()) {
+                                                        consentManager.saveBillingRecoveryEmail(keyId, updatedEmail)
+                                                    }
+                                                },
+                                                onRestorePortableBackup = { bundle, onDone ->
+                                                    viewModel.restorePortableBackup(bundle) { res ->
+                                                        onDone(res.isSuccess)
+                                                    }
+                                                },
                                                 onOpenAuth = onRequestAuthScreen,
                                                 onResetGuestData = { viewModel.clearLocalWorkspace() },
                                                 onSignOut = {
@@ -690,13 +847,24 @@ private fun BillingWorkspaceShell(
                                                             signOutUser(credentialManager, scope)
                                                             onRequestAuthScreen()
                                                         }
-                                                        is SessionMode.LocalAccount,
+                                                        is SessionMode.LocalAccount -> {
+                                                            consentManager.setLocalCloudBackupActive(sessionMode.userId, false)
+                                                            if (Firebase.auth.currentUser != null) {
+                                                                signOutUser(credentialManager, scope)
+                                                            }
+                                                            onRequestAuthScreen()
+                                                        }
                                                         SessionMode.GuestLocal,
                                                         SessionMode.Unauthenticated -> {
                                                             onRequestAuthScreen()
                                                         }
                                                     }
                                                 },
+                                                cloudConsentGrantedAtMillis = activeCloudUid
+                                                    ?.let { consentManager.getConsentRecord(it)?.consentedAtMillis },
+                                                lastCloudSyncMillis = activeCloudUid
+                                                    ?.let { consentManager.getLastSyncMillis(it) } ?: 0L,
+                                                isBackupTransitioning = isBackupTransitioning,
                                                 onMessage = { viewModel.showMessage(it) },
                                                 updateUiState = updateUiState,
                                                 updateManifestUrl = updateManifestUrl,
@@ -758,11 +926,177 @@ private fun BillingWorkspaceShell(
             onDismiss = { viewModel.dismissCapPrompt() },
             onSignInWithGoogle = {
                 viewModel.dismissCapPrompt()
-                launchGoogleUpgrade()
+                onRequestAuthScreen()
             },
             onOpenAuthScreen = {
                 viewModel.dismissCapPrompt()
                 onRequestAuthScreen()
+            }
+        )
+    }
+
+    if (showGoogleConsentDialog && sessionMode is SessionMode.GoogleCloud) {
+        val currentProfile = (workspaceUiState as? UiState.Success)?.data?.profile
+        val recEmail = currentProfile?.recoveryEmail?.ifBlank { currentProfile.email }
+            ?: consentManager.getBillingRecoveryEmail(sessionMode.uid)
+            ?: sessionMode.email
+        CloudSyncConsentDialog(
+            accountEmail = sessionMode.email,
+            onAgree = {
+                showGoogleConsentDialog = false
+                scope.launch {
+                    inspectAndPrepareMigration(
+                        cloudUid = sessionMode.uid,
+                        cloudEmail = sessionMode.email,
+                        localUserId = null,
+                        recoveryEmail = recEmail
+                    )
+                }
+            },
+            onDecline = {
+                showGoogleConsentDialog = false
+            }
+        )
+    }
+
+    if (showUserIdBackupSetupDialog && sessionMode is SessionMode.LocalAccount) {
+        val currentProfile = (workspaceUiState as? UiState.Success)?.data?.profile
+        val initialRec = currentProfile?.recoveryEmail?.ifBlank { currentProfile.email }
+            ?: consentManager.getBillingRecoveryEmail(sessionMode.userId)
+            ?: ""
+        UserIdCloudBackupSetupDialog(
+            localUserId = sessionMode.userId,
+            initialRecoveryEmail = initialRec,
+            onContinue = { confirmedRecoveryEmail ->
+                showUserIdBackupSetupDialog = false
+                if (confirmedRecoveryEmail.isNotBlank()) {
+                    consentManager.saveBillingRecoveryEmail(sessionMode.userId, confirmedRecoveryEmail)
+                }
+                val currentFb = Firebase.auth.currentUser
+                if (currentFb != null && consentManager.getLinkedCloudUid(sessionMode.userId) == currentFb.uid) {
+                    scope.launch {
+                        inspectAndPrepareMigration(
+                            cloudUid = currentFb.uid,
+                            cloudEmail = currentFb.email,
+                            localUserId = sessionMode.userId,
+                            recoveryEmail = confirmedRecoveryEmail.ifBlank { currentFb.email }
+                        )
+                    }
+                } else {
+                    onGoogleSignInClicked(
+                        context = context,
+                        credentialManager = credentialManager,
+                        scope = scope,
+                        onAuthSuccess = {
+                            val fb = Firebase.auth.currentUser
+                            if (fb != null) {
+                                scope.launch {
+                                    inspectAndPrepareMigration(
+                                        cloudUid = fb.uid,
+                                        cloudEmail = fb.email,
+                                        localUserId = sessionMode.userId,
+                                        recoveryEmail = confirmedRecoveryEmail.ifBlank { fb.email }
+                                    )
+                                }
+                            } else {
+                                viewModel.showMessage("Sign-in did not complete")
+                            }
+                        },
+                        onAuthError = { err -> viewModel.showMessage(err) },
+                        onAuthCancelled = { /* Stay on-device */ }
+                    )
+                }
+            },
+            onDismiss = { showUserIdBackupSetupDialog = false }
+        )
+    }
+
+    pendingMigration?.let { mig ->
+        LocalToCloudMigrationDialog(
+            preview = mig.preview,
+            accountEmail = mig.cloudEmail,
+            localUserId = mig.localUserId,
+            isMigrating = isBackupTransitioning,
+            onUploadAndMerge = {
+                scope.launch {
+                    isBackupTransitioning = true
+                    val localStore = LocalBillingStore(context, mig.localStoreWorkspaceId)
+                    val db = BillingRepository.createConfiguredFirestore(context)
+                    val repo = BillingRepository(db)
+                    val res = CloudBackupMigrationHelper.migrateLocalToCloud(
+                        localStore = localStore,
+                        db = db,
+                        repository = repo,
+                        uid = mig.cloudUid,
+                        recoveryEmail = mig.recoveryEmail,
+                        linkedLocalUserId = mig.localUserId
+                    )
+                    isBackupTransitioning = false
+                    res.onSuccess { stats ->
+                        activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
+                        pendingMigration = null
+                        viewModel.showMessage(
+                            "Cloud Backup ON • Uploaded ${stats.uploadedInvoices} bill(s) & ${stats.uploadedCustomers} customer(s)"
+                        )
+                    }.onFailure { err ->
+                        viewModel.showMessage(
+                            "Upload failed (${err.localizedMessage ?: "check network"}). Backup stays OFF."
+                        )
+                    }
+                }
+            },
+            onUseCloudOnly = {
+                scope.launch {
+                    isBackupTransitioning = true
+                    val db = BillingRepository.createConfiguredFirestore(context)
+                    val repo = BillingRepository(db)
+                    CloudBackupMigrationHelper.stampRecoveryMetadataIfNeeded(
+                        db = db,
+                        repository = repo,
+                        uid = mig.cloudUid,
+                        recoveryEmail = mig.recoveryEmail,
+                        linkedLocalUserId = mig.localUserId
+                    )
+                    isBackupTransitioning = false
+                    activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
+                    pendingMigration = null
+                    viewModel.showMessage("Cloud Backup is now ON")
+                }
+            },
+            onCancel = {
+                if (!isBackupTransitioning) {
+                    pendingMigration = null
+                }
+            }
+        )
+    }
+
+    if (showDisableBackupDialog) {
+        DisableCloudBackupDialog(
+            isProcessing = isBackupTransitioning,
+            onConfirmKeepLocalCopy = {
+                scope.launch {
+                    isBackupTransitioning = true
+                    val uidToDisable = activeCloudUid
+                    if (uidToDisable != null) {
+                        val db = BillingRepository.createConfiguredFirestore(context)
+                        val localStore = LocalBillingStore(context, localStoreWorkspaceId)
+                        CloudBackupMigrationHelper.snapshotCloudToLocal(db, uidToDisable, localStore)
+                        consentManager.revokeConsent(uidToDisable)
+                    }
+                    if (sessionMode is SessionMode.LocalAccount) {
+                        consentManager.setLocalCloudBackupActive(sessionMode.userId, false)
+                    }
+                    isBackupTransitioning = false
+                    showDisableBackupDialog = false
+                    onConsentStateChanged()
+                    viewModel.showMessage("Offline copy saved. Cloud Backup is now OFF.")
+                }
+            },
+            onDismiss = {
+                if (!isBackupTransitioning) {
+                    showDisableBackupDialog = false
+                }
             }
         )
     }

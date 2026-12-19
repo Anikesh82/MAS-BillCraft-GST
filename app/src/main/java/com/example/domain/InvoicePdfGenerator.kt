@@ -227,45 +227,48 @@ object InvoicePdfGenerator {
             canvas.drawLine(MARGIN_L, bannerBottomY, MARGIN_R, bannerBottomY, borderPaint)
 
             // --- 3. REF TO / CUSTOMER BLOCK ---
+            val clientBlock = ClientDisplayFormatter.format(invoice)
             var custY = bannerBottomY + 15f
             val maxCustWidth = MARGIN_R - MARGIN_L - 16f
             canvas.drawText("Ref to:", MARGIN_L + 6f, custY, textBold10)
             custY += 15f
 
-            val accountLines = wrapText("Account Name \u2013 ${invoice.customerName}", textRegular10, maxCustWidth)
+            val accountDisplay = clientBlock.displayName.ifBlank { invoice.customerName.trim() }
+            val accountLines = wrapText("Account Name \u2013 $accountDisplay", textRegular10, maxCustWidth)
             accountLines.forEach { line ->
                 canvas.drawText(line, MARGIN_L + 6f, custY, textRegular10)
                 custY += 14f
             }
 
-            if (invoice.customerRegisteredAddress.isNotBlank()) {
-                val regLines = wrapText("Registered Address \u2013 ${invoice.customerRegisteredAddress}", textRegular10, maxCustWidth)
-                regLines.take(2).forEach { line ->
+            if (clientBlock.registeredAddress.isNotBlank()) {
+                val regLines = wrapText("Registered Address \u2013 ${clientBlock.registeredAddress}", textRegular10, maxCustWidth)
+                regLines.take(3).forEach { line ->
                     canvas.drawText(line, MARGIN_L + 6f, custY, textRegular10)
                     custY += 14f
                 }
             }
 
             val taxIdLine = buildList {
-                if (invoice.customerPan.isNotBlank()) add("PAN - ${invoice.customerPan}")
-                if (!invoice.isNonGst && invoice.customerGst.isNotBlank()) add("G.S.T. NO. \u2013 ${invoice.customerGst}")
+                if (clientBlock.pan.isNotBlank()) add("PAN - ${clientBlock.pan}")
+                if (!invoice.isNonGst && clientBlock.gst.isNotBlank()) add("G.S.T. NO. \u2013 ${clientBlock.gst}")
             }.joinToString(", ")
             if (taxIdLine.isNotBlank()) {
                 canvas.drawText(taxIdLine, MARGIN_L + 6f, custY, textBold10)
                 custY += 14f
             }
 
-            if (invoice.customerShippingAddress.isNotBlank()) {
-                val shipLines = wrapText("Shipping Address: ${invoice.customerShippingAddress}", textRegular10, maxCustWidth)
-                shipLines.take(2).forEach { line ->
+            val distinctShipping = clientBlock.distinctShippingAddress
+            if (!distinctShipping.isNullOrBlank()) {
+                val shipLines = wrapText("Shipping Address: $distinctShipping", textRegular10, maxCustWidth)
+                shipLines.take(3).forEach { line ->
                     canvas.drawText(line, MARGIN_L + 6f, custY, textRegular10)
                     custY += 14f
                 }
             }
 
             val custContact = buildList {
-                if (invoice.customerPhone.isNotBlank()) add("Phone: ${invoice.customerPhone}")
-                if (invoice.customerEmail.isNotBlank()) add("Email: ${invoice.customerEmail}")
+                if (clientBlock.phone.isNotBlank()) add("Phone: ${clientBlock.phone}")
+                if (clientBlock.email.isNotBlank()) add("Email: ${clientBlock.email}")
             }.joinToString(" | ")
             if (custContact.isNotBlank()) {
                 canvas.drawText(custContact, MARGIN_L + 6f, custY, textRegular9)
