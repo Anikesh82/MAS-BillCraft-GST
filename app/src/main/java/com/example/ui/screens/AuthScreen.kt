@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -116,6 +119,7 @@ fun AuthScreen(
             scope = scope,
             onAuthSuccess = {
                 isCheckingSession = false
+                credentialManagerLocal.markGoogleAuthActive()
                 onGoogleAuthSuccess()
             },
             onUnauthenticated = {
@@ -231,6 +235,7 @@ fun AuthScreen(
                         scope = scope,
                         onAuthSuccess = {
                             isGoogleSigningIn = false
+                            credentialManagerLocal.markGoogleAuthActive()
                             onGoogleAuthSuccess()
                         },
                         onAuthError = { msg ->
@@ -346,11 +351,37 @@ fun AuthScreen(
                         }
                     }
 
+                    val savedUserIds = remember(localTab) {
+                        if (localTab == 0) credentialManagerLocal.listRegisteredUserIds() else emptyList()
+                    }
+                    if (savedUserIds.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Saved User IDs on this phone (tap to fill):",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(savedUserIds) { savedId ->
+                                    FilterChip(
+                                        selected = userIdInput.equals(savedId, ignoreCase = true),
+                                        onClick = {
+                                            userIdInput = savedId
+                                            errorMessage = null
+                                        },
+                                        label = { Text(savedId) },
+                                        modifier = Modifier.testTag("saved_local_id_$savedId")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = userIdInput,
                         onValueChange = { userIdInput = it.uppercase().take(24) },
                         label = { Text("User ID") },
-                        placeholder = { Text("e.g., ${LocalCredentialManager.DEMO_USER_ID}") },
+                        placeholder = { Text("e.g., ACME_BILLING") },
                         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                         singleLine = true,
                         enabled = !anyBusy,

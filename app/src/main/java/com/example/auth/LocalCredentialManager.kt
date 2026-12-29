@@ -159,8 +159,7 @@ object LocalPasswordHasher {
 private data class LocalCredentialRecord(
     val userId: String,
     val saltHex: String,
-    val hashHex: String,
-    val isDefaultSeed: Boolean
+    val hashHex: String
 )
 
 class LocalCredentialManager(
@@ -168,24 +167,6 @@ class LocalCredentialManager(
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
     constructor(context: Context) : this(SharedPreferencesLocalAuthStore(context))
-
-    init {
-        ensureSeedAccountInitialized()
-    }
-
-    private fun ensureSeedAccountInitialized() {
-        val existing = loadAccounts().toMutableMap()
-        if (!existing.containsKey(DEMO_USER_ID) && store.getString(KEY_SEED_INITIALIZED) != "true") {
-            existing[DEMO_USER_ID] = LocalCredentialRecord(
-                userId = DEMO_USER_ID,
-                saltHex = DEMO_SALT_HEX,
-                hashHex = DEMO_HASH_HEX,
-                isDefaultSeed = true
-            )
-            saveAccounts(existing)
-            store.putString(KEY_SEED_INITIALIZED, "true")
-        }
-    }
 
     fun normalizeUserId(raw: String): String = raw.trim().uppercase()
 
@@ -246,6 +227,7 @@ class LocalCredentialManager(
 
         store.putInt(KEY_FAILED_ATTEMPTS, 0)
         store.putLong(KEY_LOCKOUT_UNTIL, 0L)
+        store.putString(KEY_LAST_AUTH_MODE, MODE_LOCAL)
         saveActiveSession(ActiveLocalSession.LocalUser(normalizedId))
         return LocalAuthResult.Success(normalizedId)
     }
@@ -268,12 +250,12 @@ class LocalCredentialManager(
         accounts[normalizedId] = LocalCredentialRecord(
             userId = normalizedId,
             saltHex = saltHex,
-            hashHex = hashHex,
-            isDefaultSeed = false
+            hashHex = hashHex
         )
         saveAccounts(accounts)
         store.putInt(KEY_FAILED_ATTEMPTS, 0)
         store.putLong(KEY_LOCKOUT_UNTIL, 0L)
+        store.putString(KEY_LAST_AUTH_MODE, MODE_LOCAL)
         saveActiveSession(ActiveLocalSession.LocalUser(normalizedId))
         return LocalAuthResult.Success(normalizedId)
     }
@@ -300,16 +282,10 @@ class LocalCredentialManager(
         accounts[normalizedId] = LocalCredentialRecord(
             userId = normalizedId,
             saltHex = newSalt,
-            hashHex = newHash,
-            isDefaultSeed = false
+            hashHex = newHash
         )
         saveAccounts(accounts)
         return LocalAuthResult.Success(normalizedId)
-    }
-
-    fun isUsingDefaultSeedPassword(userId: String): Boolean {
-        val normalizedId = normalizeUserId(userId)
-        return loadAccounts()[normalizedId]?.isDefaultSeed == true
     }
 
     fun saveActiveSession(session: ActiveLocalSession) {
@@ -348,19 +324,27 @@ class LocalCredentialManager(
         saveActiveSession(ActiveLocalSession.None)
     }
 
+    fun listRegisteredUserIds(): List<String> = loadAccounts().keys.toList()
+
+    fun markGoogleAuthActive() {
+        store.putString(KEY_LAST_AUTH_MODE, MODE_GOOGLE)
+    }
+
+    fun preferAutoGoogleSignIn(): Boolean =
+        store.getString(KEY_LAST_AUTH_MODE) != MODE_LOCAL
+
     private fun loadAccounts(): Map<String, LocalCredentialRecord> {
         val raw = store.getString(KEY_ACCOUNTS).orEmpty()
         if (raw.isBlank()) return emptyMap()
         val map = LinkedHashMap<String, LocalCredentialRecord>()
         raw.lines().forEach { line ->
             val parts = line.split("|")
-            if (parts.size >= 4) {
+            if (parts.size >= 3) {
                 val uid = parts[0].trim()
                 val salt = parts[1].trim()
                 val hash = parts[2].trim()
-                val isSeed = parts[3].trim() == "1"
                 if (uid.isNotEmpty() && salt.isNotEmpty() && hash.isNotEmpty()) {
-                    map[uid] = LocalCredentialRecord(uid, salt, hash, isSeed)
+                    map[uid] = LocalCredentialRecord(uid, salt, hash)
                 }
             }
         }
@@ -369,23 +353,19 @@ class LocalCredentialManager(
 
     private fun saveAccounts(accounts: Map<String, LocalCredentialRecord>) {
         val serialized = accounts.values.joinToString("\n") { rec ->
-            "${rec.userId}|${rec.saltHex}|${rec.hashHex}|${if (rec.isDefaultSeed) "1" else "0"}"
+            "${rec.userId}|${rec.saltHex}|${rec.hashHex}"
         }
         store.putString(KEY_ACCOUNTS, serialized)
     }
 
     companion object {
-        const val DEMO_USER_ID = "MASIN9871"
-        private const val DEMO_SALT_HEX = "d22e9b827c8e4151bcbf8a0839812b4f"
-        private const val DEMO_HASH_HEX = "c0ce6cf770444b3b65c6993543f1d93f8d3b97dfab9a37f92b11f6221f41e0fc"
-
         private val USER_ID_REGEX = Regex("^[A-Z0-9_.-]{4,24}$")
         private const val MAX_FAILED_ATTEMPTS = 5
         private const val LOCKOUT_DURATION_MS = 30_000L
 
         private const val KEY_ACCOUNTS = "accounts_v1"
-        private const val KEY_SEED_INITIALIZED = "seed_init_v1"
         private const val KEY_ACTIVE_MODE = "active_mode"
+        private const val KEY_LAST_AUTH_MODE = "last_auth_mode"
         private const val KEY_ACTIVE_USER_ID = "active_user_id"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until_ms"
@@ -393,5 +373,6 @@ class LocalCredentialManager(
         private const val MODE_NONE = "NONE"
         private const val MODE_GUEST = "GUEST"
         private const val MODE_LOCAL = "LOCAL"
+        private const val MODE_GOOGLE = "GOOGLE"
     }
 }

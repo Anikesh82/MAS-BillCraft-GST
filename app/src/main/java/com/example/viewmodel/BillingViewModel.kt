@@ -12,6 +12,11 @@ import com.example.data.DefaultBillingConfig
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
 import com.example.data.ObservedInvoices
+import com.example.data.ObservedQuotations
+import com.example.data.OnDeviceWorkspaceRecovery
+import com.example.data.Quotation
+import com.example.data.QuotationStatus
+import com.example.data.RecoverableWorkspace
 import com.example.data.RecurringSchedule
 import com.example.data.SyncMetadata
 import com.example.data.TaxPreset
@@ -68,6 +73,7 @@ data class BillingWorkspaceState(
     val profileExistsInCloud: Boolean = false,
     val customers: List<Customer> = emptyList(),
     val invoices: List<Invoice> = emptyList(),
+    val quotations: List<Quotation> = emptyList(),
     val customTaxPresets: List<TaxPreset> = emptyList(),
     val recurringSchedules: List<RecurringSchedule> = emptyList(),
     val syncMetadata: SyncMetadata = SyncMetadata(),
@@ -79,6 +85,9 @@ data class BillingWorkspaceState(
     val canCreateInvoice: Boolean
         get() = accessPolicy.canCreateInvoice(invoices.size)
 
+    val canCreateQuotation: Boolean
+        get() = accessPolicy.canCreateQuotation(quotations.size)
+
     val canCreateCustomer: Boolean
         get() = accessPolicy.canCreateCustomer(customers.size)
 
@@ -87,6 +96,12 @@ data class BillingWorkspaceState(
 
     fun isLatestInSeries(invoice: Invoice): Boolean =
         InvoiceNumbering.isLatestInSeries(invoice, profile)
+
+    fun nextFormattedQuotationNumber(): String =
+        InvoiceNumbering.nextFormattedQuotationNumber(profile)
+
+    fun isLatestQuotationInSeries(quotation: Quotation): Boolean =
+        InvoiceNumbering.isLatestQuotationInSeries(quotation.quotationNumber, quotation.issueDateMillis, profile)
 }
 
 class BillingViewModel(
@@ -108,22 +123,28 @@ class BillingViewModel(
     val capPrompt: StateFlow<CapLimitType?> = _capPrompt.asStateFlow()
 
     val workspaceState: StateFlow<UiState<BillingWorkspaceState>> = combine(
-        repository.observeBusinessProfile(currentUserId),
-        repository.observeCustomers(currentUserId),
-        repository.observeInvoices(currentUserId),
-        repository.observeTaxPresets(currentUserId),
-        repository.observeRecurringSchedules(currentUserId)
-    ) { profile: BusinessProfile?,
-        customers: List<Customer>,
-        observedInvoices: ObservedInvoices,
-        presets: List<TaxPreset>,
-        schedules: List<RecurringSchedule> ->
+        combine(
+            repository.observeBusinessProfile(currentUserId),
+            repository.observeCustomers(currentUserId),
+            repository.observeInvoices(currentUserId)
+        ) { profile, customers, observedInvoices ->
+            Triple(profile, customers, observedInvoices)
+        },
+        combine(
+            repository.observeQuotations(currentUserId),
+            repository.observeTaxPresets(currentUserId),
+            repository.observeRecurringSchedules(currentUserId)
+        ) { observedQuotations, presets, schedules ->
+            Triple(observedQuotations, presets, schedules)
+        }
+    ) { (profile, customers, observedInvoices), (observedQuotations, presets, schedules) ->
         UiState.Success(
             BillingWorkspaceState(
                 profile = profile ?: BusinessProfile(userId = currentUserId),
                 profileExistsInCloud = profile != null,
                 customers = customers,
                 invoices = observedInvoices.invoices,
+                quotations = observedQuotations.quotations,
                 customTaxPresets = presets,
                 recurringSchedules = schedules,
                 syncMetadata = observedInvoices.syncMetadata,
@@ -176,6 +197,16 @@ class BillingViewModel(
             true
         } else {
             _capPrompt.value = CapLimitType.INVOICE_LIMIT
+            false
+        }
+    }
+
+    fun canStartNewQuotation(): Boolean {
+        val workspace = (workspaceState.value as? UiState.Success)?.data ?: return true
+        return if (workspace.canCreateQuotation) {
+            true
+        } else {
+            _capPrompt.value = CapLimitType.QUOTATION_LIMIT
             false
         }
     }
@@ -339,6 +370,7 @@ class BillingViewModel(
         saveCustomerToDirectory: Boolean = false,
         incrementSequenceIfNew: Boolean = true,
         sourceRecurringId: String? = null,
+        sourceQuotationId: String? = null,
         onSaved: (String) -> Unit = {}
     ) {
         val workspace = (workspaceState.value as? UiState.Success)?.data
@@ -419,7 +451,16 @@ class BillingViewModel(
                         )
                     }
                 }
+                if (!sourceQuotationId.isNullOrBlank()) {
+                    repository.markQuotationConverted(
+                        userId = currentUserId,
+                        quotationId = sourceQuotationId,
+                        invoiceId = savedId,
+                        invoiceNumber = finalInvoice.invoiceNumber
+                    )
+                }
                 _snackbarMessage.value = when {
+                    !sourceQuotationId.isNullOrBlank() -> "Converted quotation to invoice ${finalInvoice.invoiceNumber}"
                     skippedCustomerDueToCap -> "Invoice ${finalInvoice.invoiceNumber} created (Guest limit: 3 saved customers reached)"
                     isNew && finalInvoice.isNonGst -> "Non-GST Bill ${finalInvoice.invoiceNumber} created"
                     isNew -> "Invoice ${finalInvoice.invoiceNumber} created"
@@ -464,6 +505,112 @@ class BillingViewModel(
                         "Deleted ${targetInvoice.invoiceNumber} — number ready to reuse"
                     } else {
                         "Invoice deleted"
+                    }
+                }
+                .onFailure { err -> _snackbarMessage.value = "Delete failed: ${err.localizedMessage}" }
+        }
+    }
+
+    fun saveQuotation(
+        quotation: Quotation,
+        saveCustomerToDirectory: Boolean = false,
+        incrementSequenceIfNew: Boolean = true,
+        onSaved: (String) -> Unit = {}
+    ) {
+        val workspace = (workspaceState.value as? UiState.Success)?.data
+        val isNew = quotation.id.isBlank()
+        if (isNew && workspace != null && !workspace.canCreateQuotation) {
+            _capPrompt.value = CapLimitType.QUOTATION_LIMIT
+            return
+        }
+        viewModelScope.launch {
+            var resolvedCustomerId = quotation.customerId
+            var skippedCustomerDueToCap = false
+            if (saveCustomerToDirectory && resolvedCustomerId.isBlank() && quotation.customerName.isNotBlank()) {
+                if (workspace != null && !workspace.canCreateCustomer) {
+                    skippedCustomerDueToCap = true
+                } else {
+                    val newCust = Customer(
+                        userId = currentUserId,
+                        accountName = quotation.customerName,
+                        registeredAddress = quotation.customerRegisteredAddress,
+                        shippingAddress = quotation.customerShippingAddress,
+                        panNumber = quotation.customerPan,
+                        gstNumber = quotation.customerGst,
+                        phone = quotation.customerPhone,
+                        email = quotation.customerEmail,
+                        preferredCurrency = quotation.currencyCode
+                    )
+                    repository.saveCustomer(currentUserId, newCust).onSuccess { newId ->
+                        resolvedCustomerId = newId
+                    }
+                }
+            }
+
+            val finalQuotation = quotation.copy(customerId = resolvedCustomerId)
+            val result = repository.saveQuotation(currentUserId, finalQuotation)
+            result.onSuccess { savedId ->
+                if (isNew && incrementSequenceIfNew && workspace != null) {
+                    val expectedAutoNumber = workspace.nextFormattedQuotationNumber()
+                    val shouldAdvance = finalQuotation.quotationNumber.trim()
+                        .equals(expectedAutoNumber, ignoreCase = true)
+                    if (shouldAdvance) {
+                        val nextSeq = workspace.profile.nextQuotationNumber + 1L
+                        if (workspace.profileExistsInCloud) {
+                            repository.updateQuotationSequence(currentUserId, nextSeq)
+                        } else {
+                            val updatedProfile = workspace.profile.copy(
+                                businessName = finalQuotation.businessName,
+                                nextQuotationNumber = nextSeq
+                            )
+                            repository.saveBusinessProfile(
+                                currentUserId,
+                                updatedProfile,
+                                existsInCloud = false
+                            )
+                        }
+                    }
+                }
+                _snackbarMessage.value = when {
+                    skippedCustomerDueToCap -> "Quotation ${finalQuotation.quotationNumber} created (Guest limit: 3 saved customers reached)"
+                    isNew && finalQuotation.nonGst -> "Non-GST Estimate ${finalQuotation.quotationNumber} created"
+                    isNew -> "GST Quotation ${finalQuotation.quotationNumber} created"
+                    else -> "Quotation updated"
+                }
+                onSaved(savedId)
+            }.onFailure { err ->
+                _snackbarMessage.value = "Failed to save quotation: ${err.localizedMessage ?: "Unknown error"}"
+            }
+        }
+    }
+
+    fun updateQuotationStatus(quotationId: String, status: QuotationStatus) {
+        viewModelScope.launch {
+            repository.updateQuotationStatus(currentUserId, quotationId, status)
+                .onSuccess {
+                    val label = status.name.lowercase().replaceFirstChar { it.uppercase() }
+                    _snackbarMessage.value = "Marked quotation as $label"
+                }
+                .onFailure { err -> _snackbarMessage.value = "Status update failed: ${err.localizedMessage}" }
+        }
+    }
+
+    fun deleteQuotation(quotationId: String, reuseNumber: Boolean = false) {
+        val workspace = (workspaceState.value as? UiState.Success)?.data
+        val targetQuotation = workspace?.quotations?.firstOrNull { it.id == quotationId }
+        viewModelScope.launch {
+            repository.deleteQuotation(currentUserId, quotationId)
+                .onSuccess {
+                    var rolledBack = false
+                    if (reuseNumber && workspace != null && targetQuotation != null && workspace.isLatestQuotationInSeries(targetQuotation)) {
+                        val rolledBackSeq = InvoiceNumbering.rolledBackSequence(workspace.profile.nextQuotationNumber)
+                        repository.updateQuotationSequence(currentUserId, rolledBackSeq)
+                        rolledBack = true
+                    }
+                    _snackbarMessage.value = if (rolledBack && targetQuotation != null) {
+                        "Deleted ${targetQuotation.quotationNumber} — number ready to reuse"
+                    } else {
+                        "Quotation deleted"
                     }
                 }
                 .onFailure { err -> _snackbarMessage.value = "Delete failed: ${err.localizedMessage}" }
@@ -557,13 +704,51 @@ class BillingViewModel(
                 existingWorkspace = current
             )
             result.onSuccess { stats ->
-                _snackbarMessage.value = buildString {
-                    append("Restored ${stats.restoredInvoices} bill(s), ${stats.restoredCustomers} customer(s)")
-                    if (stats.restoredProfile) append(" & profile")
-                    if (stats.skippedDuplicates > 0) append(" (${stats.skippedDuplicates} already present)")
+                val quoteSuffix = if (stats.restoredQuotations > 0) ", ${stats.restoredQuotations} quotation(s)" else ""
+                _snackbarMessage.value = if (stats.restoredInvoices == 0 && stats.restoredQuotations == 0 && stats.restoredCustomers == 0 && !stats.restoredProfile && stats.skippedDuplicates > 0) {
+                    "Backup verified • All ${stats.skippedDuplicates} item(s) already on device"
+                } else {
+                    buildString {
+                        append("Downloaded ${stats.restoredInvoices} bill(s)$quoteSuffix & ${stats.restoredCustomers} customer(s) from backup file")
+                        if (stats.restoredProfile) append(" (profile restored)")
+                        if (stats.skippedDuplicates > 0) append(" • ${stats.skippedDuplicates} already on device")
+                    }
                 }
             }.onFailure { err ->
                 _snackbarMessage.value = "Restore failed: ${err.localizedMessage ?: "Invalid backup file"}"
+            }
+            onDone(result)
+        }
+    }
+
+    fun recoverOnDeviceWorkspaces(
+        workspaces: List<RecoverableWorkspace>,
+        onDone: (Result<PortableRestoreResult>) -> Unit = {}
+    ) {
+        val current = (workspaceState.value as? UiState.Success)?.data ?: BillingWorkspaceState(
+            profile = BusinessProfile(userId = currentUserId),
+            accessPolicy = accessPolicy
+        )
+        viewModelScope.launch {
+            val result = OnDeviceWorkspaceRecovery.importRecoverableWorkspaces(
+                workspaces = workspaces,
+                targetDataSource = repository,
+                targetUserId = currentUserId,
+                existingWorkspace = current
+            )
+            result.onSuccess { stats ->
+                val quoteSuffix = if (stats.restoredQuotations > 0) ", ${stats.restoredQuotations} quotation(s)" else ""
+                _snackbarMessage.value = if (stats.restoredInvoices == 0 && stats.restoredQuotations == 0 && stats.restoredCustomers == 0 && !stats.restoredProfile && stats.skippedDuplicates > 0) {
+                    "All ${stats.skippedDuplicates} offline item(s) are already in this workspace"
+                } else {
+                    buildString {
+                        append("Recovered ${stats.restoredInvoices} bill(s)$quoteSuffix & ${stats.restoredCustomers} customer(s) onto this account")
+                        if (stats.restoredProfile) append(" (profile restored)")
+                        if (stats.skippedDuplicates > 0) append(" • ${stats.skippedDuplicates} already present")
+                    }
+                }
+            }.onFailure { err ->
+                _snackbarMessage.value = "Recovery failed: ${err.localizedMessage ?: "Unable to read offline workspace"}"
             }
             onDone(result)
         }

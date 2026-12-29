@@ -18,6 +18,20 @@ enum class InvoiceStatus {
     }
 }
 
+enum class QuotationStatus {
+    DRAFT,
+    SENT,
+    ACCEPTED,
+    DECLINED,
+    CONVERTED,
+    EXPIRED;
+
+    companion object {
+        fun fromRaw(raw: String?): QuotationStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DRAFT
+    }
+}
+
 enum class BillingFrequency(val displayName: String, val daysApprox: Int) {
     WEEKLY("Weekly", 7),
     MONTHLY("Monthly", 30),
@@ -37,6 +51,14 @@ object DefaultBillingConfig {
         "Ownership of materials remains with the company until full payment is received.",
         "Any change or additional work beyond the agreed scope will be charged separately.",
         "All disputes are subject to the exclusive jurisdiction of local courts."
+    )
+
+    val defaultQuotationTerms: List<String> = listOf(
+        "This quotation is valid up to the Valid Until date mentioned above.",
+        "GST / taxes are charged as applicable and shown in the tax breakdown.",
+        "Delivery timeline and execution begin upon formal confirmation or advance payment.",
+        "Any additional work or specification changes beyond this quote will be billed separately.",
+        "Prices are subject to revision if order quantities change materially."
     )
 
     val builtInTaxPresets: List<TaxPreset> = listOf(
@@ -148,6 +170,8 @@ data class BusinessProfile(
     val nextInvoiceNumber: Long = 1L,
     val nonGstPrefix: String = "BILL",
     val nextNonGstInvoiceNumber: Long = 1L,
+    val quotationPrefix: String = "QTN",
+    val nextQuotationNumber: Long = 1L,
     val defaultCurrency: String = "INR",
     val defaultTax1Label: String = "CGST",
     val defaultTax1Rate: Double = 9.0,
@@ -264,6 +288,62 @@ data class Invoice(
         val raw = parsedStatus()
         if (raw == InvoiceStatus.PAID || raw == InvoiceStatus.VOID) return raw
         return if (dueDateMillis in 1 until nowMillis) InvoiceStatus.OVERDUE else raw
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Quotation(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val quotationNumber: String = "",
+    val issueDateMillis: Long = System.currentTimeMillis(),
+    val validUntilMillis: Long = System.currentTimeMillis() + 15L * 24 * 60 * 60 * 1000,
+    val status: String = QuotationStatus.DRAFT.name,
+    val currencyCode: String = "INR",
+    val customerId: String = "",
+    val customerName: String = "",
+    val customerRegisteredAddress: String = "",
+    val customerShippingAddress: String = "",
+    val customerPan: String = "",
+    val customerGst: String = "",
+    val customerPhone: String = "",
+    val customerEmail: String = "",
+    val businessName: String = "",
+    val businessGst: String = "",
+    val businessAddress: String = "",
+    val businessEmail: String = "",
+    val businessPhones: String = "",
+    val supportPhone: String = "",
+    val supportEmail: String = "",
+    val signatoryLabel: String = "Authorised Signature",
+    val items: List<InvoiceLineItem> = emptyList(),
+    val subtotal: Double = 0.0,
+    val tax1Label: String = "CGST",
+    val tax1Rate: Double = 9.0,
+    val tax1Amount: Double = 0.0,
+    val tax2Label: String = "SGST",
+    val tax2Rate: Double = 9.0,
+    val tax2Amount: Double = 0.0,
+    val useDualTax: Boolean = true,
+    val nonGst: Boolean = false,
+    val grandTotal: Double = 0.0,
+    val amountInWords: String = "",
+    val terms: List<String> = DefaultBillingConfig.defaultQuotationTerms,
+    val notes: String = "",
+    val convertedInvoiceId: String = "",
+    val convertedInvoiceNumber: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun parsedStatus(): QuotationStatus = QuotationStatus.fromRaw(status)
+
+    fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): QuotationStatus {
+        val raw = parsedStatus()
+        if (raw == QuotationStatus.ACCEPTED || raw == QuotationStatus.DECLINED || raw == QuotationStatus.CONVERTED) {
+            return raw
+        }
+        return if (validUntilMillis in 1 until nowMillis) QuotationStatus.EXPIRED else raw
     }
 }
 

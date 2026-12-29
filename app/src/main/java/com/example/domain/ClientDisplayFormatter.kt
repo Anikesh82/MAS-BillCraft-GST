@@ -41,28 +41,56 @@ object ClientDisplayFormatter {
         RegexOption.IGNORE_CASE
     )
 
-    fun format(invoice: Invoice): FormattedClientBlock {
-        val displayName = cleanAccountName(invoice.customerName)
+    fun format(invoice: Invoice): FormattedClientBlock = formatFields(
+        customerName = invoice.customerName,
+        customerRegisteredAddress = invoice.customerRegisteredAddress,
+        customerShippingAddress = invoice.customerShippingAddress,
+        customerPan = invoice.customerPan,
+        customerGst = invoice.customerGst,
+        customerPhone = invoice.customerPhone,
+        customerEmail = invoice.customerEmail
+    )
+
+    fun format(quotation: com.example.data.Quotation): FormattedClientBlock = formatFields(
+        customerName = quotation.customerName,
+        customerRegisteredAddress = quotation.customerRegisteredAddress,
+        customerShippingAddress = quotation.customerShippingAddress,
+        customerPan = quotation.customerPan,
+        customerGst = quotation.customerGst,
+        customerPhone = quotation.customerPhone,
+        customerEmail = quotation.customerEmail
+    )
+
+    private fun formatFields(
+        customerName: String,
+        customerRegisteredAddress: String,
+        customerShippingAddress: String,
+        customerPan: String,
+        customerGst: String,
+        customerPhone: String,
+        customerEmail: String
+    ): FormattedClientBlock {
+        val displayName = cleanAccountName(customerName)
         val registered = cleanAddress(
-            raw = invoice.customerRegisteredAddress,
+            raw = customerRegisteredAddress,
             labelRegex = regLabelRegex,
             clientName = displayName
         )
         val distinctShipping = distinctShippingAddress(
             registeredRaw = registered,
-            shippingRaw = invoice.customerShippingAddress,
+            shippingRaw = customerShippingAddress,
             clientName = displayName
         )
-        val pan = stripLeadingLabels(invoice.customerPan, panLabelRegex).uppercase(Locale.ENGLISH)
-        val gst = stripLeadingLabels(invoice.customerGst, gstLabelRegex).uppercase(Locale.ENGLISH)
+        val pan = stripLeadingLabels(customerPan, panLabelRegex).uppercase(Locale.ENGLISH)
+        val gst = stripLeadingLabels(customerGst, gstLabelRegex).uppercase(Locale.ENGLISH)
         return FormattedClientBlock(
             displayName = displayName,
             registeredAddress = registered,
             distinctShippingAddress = distinctShipping,
             pan = pan,
             gst = gst,
-            phone = collapseSpaces(invoice.customerPhone),
-            email = collapseSpaces(invoice.customerEmail)
+            phone = collapseSpaces(customerPhone),
+            email = collapseSpaces(customerEmail)
         )
     }
 

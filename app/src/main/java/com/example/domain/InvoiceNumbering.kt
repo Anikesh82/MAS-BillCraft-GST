@@ -62,6 +62,32 @@ object InvoiceNumbering {
         }
     }
 
+    fun formatQuotationNumber(prefix: String, sequence: Long, year: Int = currentYear()): String {
+        val cleanPrefix = prefix.trim().ifBlank { "QTN" }.uppercase()
+        val padded = sequence.coerceAtLeast(1L).toString().padStart(4, '0')
+        return "$cleanPrefix-$year-$padded"
+    }
+
+    fun nextFormattedQuotationNumber(
+        profile: BusinessProfile,
+        year: Int = currentYear()
+    ): String = formatQuotationNumber(profile.quotationPrefix, profile.nextQuotationNumber, year)
+
+    fun isLatestQuotationInSeries(
+        quotationNumber: String,
+        issueDateMillis: Long,
+        profile: BusinessProfile,
+        nowYear: Int = currentYear()
+    ): Boolean {
+        val currentNext = profile.nextQuotationNumber
+        if (currentNext <= 1L) return false
+        val previousSeq = currentNext - 1L
+        val trimmedNumber = quotationNumber.trim()
+        val issueYear = yearFromMillis(issueDateMillis)
+        return trimmedNumber.equals(formatQuotationNumber(profile.quotationPrefix, previousSeq, issueYear), ignoreCase = true) ||
+            trimmedNumber.equals(formatQuotationNumber(profile.quotationPrefix, previousSeq, nowYear), ignoreCase = true)
+    }
+
     fun rolledBackSequence(currentNext: Long): Long = (currentNext - 1L).coerceAtLeast(1L)
 
     private fun currentYear(): Int = Calendar.getInstance().get(Calendar.YEAR)

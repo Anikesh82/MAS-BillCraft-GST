@@ -12,6 +12,8 @@ import com.example.data.DefaultBillingConfig
 import com.example.data.Invoice
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceStatus
+import com.example.data.Quotation
+import com.example.data.QuotationStatus
 import com.example.data.RecurringSchedule
 import com.example.data.TaxPreset
 import com.example.viewmodel.BillingWorkspaceState
@@ -33,15 +35,16 @@ data class PortableBackupBundle(
     val profile: BusinessProfile? = null,
     val customers: List<Customer> = emptyList(),
     val invoices: List<Invoice> = emptyList(),
+    val quotations: List<Quotation> = emptyList(),
     val taxPresets: List<TaxPreset> = emptyList(),
     val recurringSchedules: List<RecurringSchedule> = emptyList()
 ) {
     val totalRecords: Int
         get() = (if (profile?.configured() == true) 1 else 0) +
-            customers.size + invoices.size + taxPresets.size + recurringSchedules.size
+            customers.size + invoices.size + quotations.size + taxPresets.size + recurringSchedules.size
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -49,6 +52,7 @@ data class PortableRestoreResult(
     val restoredProfile: Boolean,
     val restoredCustomers: Int,
     val restoredInvoices: Int,
+    val restoredQuotations: Int = 0,
     val restoredPresets: Int,
     val restoredSchedules: Int,
     val skippedDuplicates: Int
@@ -75,6 +79,7 @@ object PortableBackupManager {
         profile = workspace.profile,
         customers = workspace.customers,
         invoices = workspace.invoices,
+        quotations = workspace.quotations,
         taxPresets = workspace.customTaxPresets,
         recurringSchedules = workspace.recurringSchedules
     )
@@ -89,6 +94,7 @@ object PortableBackupManager {
             bundle.profile?.let { put("profile", encodeProfile(it)) }
             put("customers", JSONArray().apply { bundle.customers.forEach { put(encodeCustomer(it)) } })
             put("invoices", JSONArray().apply { bundle.invoices.forEach { put(encodeInvoice(it)) } })
+            put("quotations", JSONArray().apply { bundle.quotations.forEach { put(encodeQuotation(it)) } })
             put("taxPresets", JSONArray().apply { bundle.taxPresets.forEach { put(encodeTaxPreset(it)) } })
             put("recurringSchedules", JSONArray().apply { bundle.recurringSchedules.forEach { put(encodeRecurring(it)) } })
         }
@@ -111,12 +117,21 @@ object PortableBackupManager {
         val customers = decodeBoundedArray(root.optJSONArray("customers"), ::decodeCustomer)
         val invoices = decodeBoundedArray(root.optJSONArray("invoices"), ::decodeInvoice)
             .filter { it.items.isNotEmpty() && it.invoiceNumber.isNotBlank() && it.customerName.isNotBlank() }
+        val quotations = decodeBoundedArray(root.optJSONArray("quotations"), ::decodeQuotation)
+            .filter { it.items.isNotEmpty() && it.quotationNumber.isNotBlank() && it.customerName.isNotBlank() }
         val presets = decodeBoundedArray(root.optJSONArray("taxPresets"), ::decodeTaxPreset)
             .filter { it.name.isNotBlank() }
         val schedules = decodeBoundedArray(root.optJSONArray("recurringSchedules"), ::decodeRecurring)
             .filter { it.title.isNotBlank() && it.items.isNotEmpty() }
 
-        require(profile != null || customers.isNotEmpty() || invoices.isNotEmpty() || presets.isNotEmpty() || schedules.isNotEmpty()) {
+        require(
+            profile != null ||
+                customers.isNotEmpty() ||
+                invoices.isNotEmpty() ||
+                quotations.isNotEmpty() ||
+                presets.isNotEmpty() ||
+                schedules.isNotEmpty()
+        ) {
             "No valid MAS BillCraft GST records found in this file."
         }
 
@@ -128,6 +143,7 @@ object PortableBackupManager {
             profile = profile,
             customers = customers,
             invoices = invoices,
+            quotations = quotations,
             taxPresets = presets,
             recurringSchedules = schedules
         )
@@ -168,6 +184,7 @@ object PortableBackupManager {
         val summary = buildString {
             appendLine("MAS BillCraft GST — Portable Ledger Backup")
             appendLine("Invoices: ${bundle.invoices.size}")
+            appendLine("Quotations: ${bundle.quotations.size}")
             appendLine("Customers: ${bundle.customers.size}")
             appendLine("Tax Presets: ${bundle.taxPresets.size}")
             appendLine("Recurring Schedules: ${bundle.recurringSchedules.size}")
@@ -213,6 +230,7 @@ object PortableBackupManager {
                 val merged = existingWorkspace.profile.copy(
                     nextInvoiceNumber = maxOf(existingWorkspace.profile.nextInvoiceNumber, incomingProfile.nextInvoiceNumber),
                     nextNonGstInvoiceNumber = maxOf(existingWorkspace.profile.nextNonGstInvoiceNumber, incomingProfile.nextNonGstInvoiceNumber),
+                    nextQuotationNumber = maxOf(existingWorkspace.profile.nextQuotationNumber, incomingProfile.nextQuotationNumber),
                     recoveryEmail = existingWorkspace.profile.recoveryEmail.ifBlank {
                         incomingProfile.recoveryEmail.ifBlank { bundle.billingEmail }
                     }
@@ -279,6 +297,30 @@ object PortableBackupManager {
             }
         }
 
+        var restoredQuotations = 0
+        bundle.quotations.forEach { incoming ->
+            val maxAllowed = existingWorkspace.accessPolicy.maxQuotations
+            if (maxAllowed != null && existingWorkspace.quotations.size + restoredQuotations >= maxAllowed) {
+                skipped++
+                return@forEach
+            }
+            val duplicate = existingWorkspace.quotations.any { existing ->
+                existing.quotationNumber.trim().equals(incoming.quotationNumber.trim(), ignoreCase = true) &&
+                    kotlin.math.abs(existing.grandTotal - incoming.grandTotal) < 0.01 &&
+                    existing.customerName.trim().equals(incoming.customerName.trim(), ignoreCase = true)
+            }
+            if (duplicate) {
+                skipped++
+            } else {
+                val mappedCustId = custMap[incoming.customerId] ?: incoming.customerId
+                dataSource.saveQuotation(
+                    targetUserId,
+                    incoming.copy(id = "", userId = targetUserId, customerId = mappedCustId)
+                ).getOrThrow()
+                restoredQuotations++
+            }
+        }
+
         var restoredPresets = 0
         bundle.taxPresets.forEach { incoming ->
             val duplicate = existingWorkspace.customTaxPresets.any { existing ->
@@ -322,6 +364,7 @@ object PortableBackupManager {
             restoredProfile = restoredProfile,
             restoredCustomers = restoredCustomers,
             restoredInvoices = restoredInvoices,
+            restoredQuotations = restoredQuotations,
             restoredPresets = restoredPresets,
             restoredSchedules = restoredSchedules,
             skippedDuplicates = skipped
@@ -391,6 +434,8 @@ object PortableBackupManager {
         put("nextInvoiceNumber", p.nextInvoiceNumber)
         put("nonGstPrefix", p.nonGstPrefix)
         put("nextNonGstInvoiceNumber", p.nextNonGstInvoiceNumber)
+        put("quotationPrefix", p.quotationPrefix)
+        put("nextQuotationNumber", p.nextQuotationNumber)
         put("defaultCurrency", p.defaultCurrency)
         put("defaultTax1Label", p.defaultTax1Label)
         put("defaultTax1Rate", p.defaultTax1Rate)
@@ -420,6 +465,8 @@ object PortableBackupManager {
         nextInvoiceNumber = o.optLong("nextInvoiceNumber", 1L).coerceIn(1L, 9_999_999L),
         nonGstPrefix = o.optString("nonGstPrefix", "BILL").trim().uppercase().ifBlank { "BILL" }.take(16),
         nextNonGstInvoiceNumber = o.optLong("nextNonGstInvoiceNumber", 1L).coerceIn(1L, 9_999_999L),
+        quotationPrefix = o.optString("quotationPrefix", "QTN").trim().uppercase().ifBlank { "QTN" }.take(16),
+        nextQuotationNumber = o.optLong("nextQuotationNumber", 1L).coerceIn(1L, 9_999_999L),
         defaultCurrency = o.optString("defaultCurrency", "INR").trim().uppercase().ifBlank { "INR" }.take(6),
         defaultTax1Label = o.optString("defaultTax1Label", "CGST").trim().ifBlank { "CGST" }.take(24),
         defaultTax1Rate = o.optDouble("defaultTax1Rate", 9.0).coerceIn(0.0, 100.0),
@@ -538,6 +585,93 @@ object PortableBackupManager {
             grandTotal = o.optDouble("grandTotal", 0.0).coerceAtLeast(0.0),
             amountInWords = o.optString("amountInWords", "").trim().ifBlank { "Zero Only" }.take(400),
             terms = decodeStringList(o.optJSONArray("terms")).ifEmpty { DefaultBillingConfig.defaultTerms },
+            createdAt = if (createdMillis > 0L) Timestamp(Date(createdMillis)) else null
+        )
+    }
+
+    private fun encodeQuotation(q: Quotation): JSONObject = JSONObject().apply {
+        put("id", q.id)
+        put("quotationNumber", q.quotationNumber)
+        put("issueDateMillis", q.issueDateMillis)
+        put("validUntilMillis", q.validUntilMillis)
+        put("status", q.status)
+        put("currencyCode", q.currencyCode)
+        put("customerId", q.customerId)
+        put("customerName", q.customerName)
+        put("customerRegisteredAddress", q.customerRegisteredAddress)
+        put("customerShippingAddress", q.customerShippingAddress)
+        put("customerPan", q.customerPan)
+        put("customerGst", q.customerGst)
+        put("customerPhone", q.customerPhone)
+        put("customerEmail", q.customerEmail)
+        put("businessName", q.businessName)
+        put("businessGst", q.businessGst)
+        put("businessAddress", q.businessAddress)
+        put("businessEmail", q.businessEmail)
+        put("businessPhones", q.businessPhones)
+        put("supportPhone", q.supportPhone)
+        put("supportEmail", q.supportEmail)
+        put("signatoryLabel", q.signatoryLabel)
+        put("items", encodeLineItems(q.items))
+        put("subtotal", q.subtotal)
+        put("tax1Label", q.tax1Label)
+        put("tax1Rate", q.tax1Rate)
+        put("tax1Amount", q.tax1Amount)
+        put("tax2Label", q.tax2Label)
+        put("tax2Rate", q.tax2Rate)
+        put("tax2Amount", q.tax2Amount)
+        put("useDualTax", q.useDualTax)
+        put("nonGst", q.nonGst)
+        put("grandTotal", q.grandTotal)
+        put("amountInWords", q.amountInWords)
+        put("terms", encodeStringList(q.terms))
+        put("notes", q.notes)
+        put("convertedInvoiceId", q.convertedInvoiceId)
+        put("convertedInvoiceNumber", q.convertedInvoiceNumber)
+        put("createdAtMillis", q.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+    }
+
+    private fun decodeQuotation(o: JSONObject): Quotation {
+        val createdMillis = o.optLong("createdAtMillis", 0L).coerceAtLeast(0L)
+        return Quotation(
+            id = o.optString("id", "").trim().take(128),
+            quotationNumber = o.optString("quotationNumber", "").trim().take(40),
+            issueDateMillis = o.optLong("issueDateMillis", System.currentTimeMillis()).coerceAtLeast(0L),
+            validUntilMillis = o.optLong("validUntilMillis", System.currentTimeMillis()).coerceAtLeast(0L),
+            status = QuotationStatus.fromRaw(o.optString("status", QuotationStatus.DRAFT.name)).name,
+            currencyCode = o.optString("currencyCode", "INR").trim().uppercase().ifBlank { "INR" }.take(6),
+            customerId = o.optString("customerId", "").trim().take(128),
+            customerName = o.optString("customerName", "").trim().take(140),
+            customerRegisteredAddress = o.optString("customerRegisteredAddress", "").trim().take(350),
+            customerShippingAddress = o.optString("customerShippingAddress", "").trim().take(350),
+            customerPan = o.optString("customerPan", "").trim().uppercase().take(20),
+            customerGst = o.optString("customerGst", "").trim().uppercase().take(30),
+            customerPhone = o.optString("customerPhone", "").trim().take(30),
+            customerEmail = o.optString("customerEmail", "").trim().take(120),
+            businessName = o.optString("businessName", "").trim().ifBlank { "My Business" }.take(140),
+            businessGst = o.optString("businessGst", "").trim().uppercase().take(30),
+            businessAddress = o.optString("businessAddress", "").trim().take(350),
+            businessEmail = o.optString("businessEmail", "").trim().take(120),
+            businessPhones = o.optString("businessPhones", "").trim().take(80),
+            supportPhone = o.optString("supportPhone", "").trim().take(30),
+            supportEmail = o.optString("supportEmail", "").trim().take(120),
+            signatoryLabel = o.optString("signatoryLabel", "Authorised Signature").trim().ifBlank { "Authorised Signature" }.take(80),
+            items = decodeLineItems(o.optJSONArray("items")),
+            subtotal = o.optDouble("subtotal", 0.0).coerceAtLeast(0.0),
+            tax1Label = o.optString("tax1Label", "CGST").trim().take(24),
+            tax1Rate = o.optDouble("tax1Rate", 9.0).coerceIn(0.0, 100.0),
+            tax1Amount = o.optDouble("tax1Amount", 0.0).coerceAtLeast(0.0),
+            tax2Label = o.optString("tax2Label", "SGST").trim().take(24),
+            tax2Rate = o.optDouble("tax2Rate", 9.0).coerceIn(0.0, 100.0),
+            tax2Amount = o.optDouble("tax2Amount", 0.0).coerceAtLeast(0.0),
+            useDualTax = o.optBoolean("useDualTax", true),
+            nonGst = o.optBoolean("nonGst", false),
+            grandTotal = o.optDouble("grandTotal", 0.0).coerceAtLeast(0.0),
+            amountInWords = o.optString("amountInWords", "").trim().ifBlank { "Zero Only" }.take(400),
+            terms = decodeStringList(o.optJSONArray("terms")).ifEmpty { DefaultBillingConfig.defaultQuotationTerms },
+            notes = o.optString("notes", "").trim().take(400),
+            convertedInvoiceId = o.optString("convertedInvoiceId", "").trim().take(128),
+            convertedInvoiceNumber = o.optString("convertedInvoiceNumber", "").trim().take(40),
             createdAt = if (createdMillis > 0L) Timestamp(Date(createdMillis)) else null
         )
     }

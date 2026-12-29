@@ -20,10 +20,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.RequestQuote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,6 +80,9 @@ import com.example.data.Customer
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
 import com.example.data.LocalBillingStore
+import com.example.data.OnDeviceWorkspaceRecovery
+import com.example.data.Quotation
+import com.example.data.RecoverableWorkspace
 import com.example.data.RecurringSchedule
 import com.example.data.WorkspaceAccessPolicy
 import com.example.domain.AppUpdateChecker
@@ -88,6 +93,7 @@ import com.example.ui.components.AppUpdateAvailableDialog
 import com.example.ui.components.CloudSyncConsentDialog
 import com.example.ui.components.DisableCloudBackupDialog
 import com.example.ui.components.LocalToCloudMigrationDialog
+import com.example.ui.components.RecoverOnDeviceDataDialog
 import com.example.ui.components.UserIdCloudBackupSetupDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CustomersScreen
@@ -95,6 +101,9 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.InvoiceEditorScreen
 import com.example.ui.screens.InvoicePdfPreviewScreen
 import com.example.ui.screens.InvoicesScreen
+import com.example.ui.screens.QuotationEditorScreen
+import com.example.ui.screens.QuotationPdfPreviewScreen
+import com.example.ui.screens.QuotationsScreen
 import com.example.ui.screens.RecurringEditorDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.BillCraftTheme
@@ -127,6 +136,7 @@ private enum class MainTab(
 ) {
     DASHBOARD("dashboard", "Dashboard", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
     INVOICES("invoices", "Invoices", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    QUOTATIONS("quotations", "Quotations", Icons.Filled.RequestQuote, Icons.Outlined.RequestQuote),
     CUSTOMERS("customers", "Customers", Icons.Filled.Groups, Icons.Outlined.Groups),
     SETTINGS("settings", "Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
@@ -136,10 +146,18 @@ private sealed interface ActiveOverlay {
     data class InvoiceEditor(
         val existing: Invoice? = null,
         val prefillCustomer: Customer? = null,
-        val prefillRecurring: RecurringSchedule? = null
+        val prefillRecurring: RecurringSchedule? = null,
+        val sourceQuotation: Quotation? = null
     ) : ActiveOverlay
 
     data class PdfPreview(val invoiceId: String) : ActiveOverlay
+
+    data class QuotationEditor(
+        val existing: Quotation? = null,
+        val prefillCustomer: Customer? = null
+    ) : ActiveOverlay
+
+    data class QuotationPdfPreview(val quotationId: String) : ActiveOverlay
 }
 
 private data class PendingCloudMigration(
@@ -162,6 +180,7 @@ private fun AppRoot() {
     var localSession by remember { mutableStateOf(localCredentialManager.loadActiveSession()) }
     var hasVisitedAuthManually by rememberSaveable { mutableStateOf(false) }
     var consentTick by remember { mutableStateOf(0) }
+    var pendingSessionBanner by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(firebaseUser?.uid) {
         val currentFb = firebaseUser
@@ -203,7 +222,9 @@ private fun AppRoot() {
             AuthScreen(
                 credentialManagerLocal = localCredentialManager,
                 consentManager = consentManager,
-                allowAutoGoogleSignIn = !hasVisitedAuthManually && consentManager.hasAnyConsentedUser(),
+                allowAutoGoogleSignIn = !hasVisitedAuthManually &&
+                    consentManager.hasAnyConsentedUser() &&
+                    localCredentialManager.preferAutoGoogleSignIn(),
                 onGoogleAuthSuccess = {
                     // Firebase authStateFlow updates automatically; starts with Cloud Backup OFF by default
                 },
@@ -241,6 +262,9 @@ private fun AppRoot() {
                     sessionKey = sessionKey,
                     localCredentialManager = localCredentialManager,
                     consentManager = consentManager,
+                    pendingSessionBanner = pendingSessionBanner,
+                    onPostSessionBanner = { pendingSessionBanner = it },
+                    onClearSessionBanner = { pendingSessionBanner = null },
                     onConsentStateChanged = { consentTick++ },
                     onRequestAuthScreen = {
                         hasVisitedAuthManually = true
@@ -259,6 +283,9 @@ private fun BillingWorkspaceShell(
     sessionKey: String,
     localCredentialManager: LocalCredentialManager,
     consentManager: CloudSyncConsentManager,
+    pendingSessionBanner: String?,
+    onPostSessionBanner: (String) -> Unit,
+    onClearSessionBanner: () -> Unit,
     onConsentStateChanged: () -> Unit,
     onRequestAuthScreen: () -> Unit
 ) {
@@ -334,6 +361,35 @@ private fun BillingWorkspaceShell(
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val capPrompt by viewModel.capPrompt.collectAsStateWithLifecycle()
 
+    LaunchedEffect(pendingSessionBanner, workspaceUiState is UiState.Success) {
+        val banner = pendingSessionBanner
+        if (banner != null && workspaceUiState is UiState.Success) {
+            viewModel.showMessage(banner)
+            onClearSessionBanner()
+        }
+    }
+
+    var recoverableWorkspaces by remember { mutableStateOf<List<RecoverableWorkspace>>(emptyList()) }
+    var isRecoveringWorkspaces by remember { mutableStateOf(false) }
+    var hasPromptedAutoRecovery by rememberSaveable(sessionKey) { mutableStateOf(false) }
+
+    LaunchedEffect(sessionKey, workspaceUiState is UiState.Success) {
+        val stateSuccess = workspaceUiState as? UiState.Success ?: return@LaunchedEffect
+        val ws = stateSuccess.data
+        val workspaceIsEmpty = ws.invoices.isEmpty() &&
+            ws.quotations.isEmpty() &&
+            ws.customers.isEmpty() &&
+            !ws.profile.configured()
+        if (!accessPolicy.isGuest && workspaceIsEmpty && !hasPromptedAutoRecovery) {
+            hasPromptedAutoRecovery = true
+            val excludeKey = if (accessPolicy.isCloudSynced) "" else localStoreWorkspaceId
+            val found = OnDeviceWorkspaceRecovery.scanRecoverableWorkspaces(context, excludeKey)
+            if (found.isNotEmpty()) {
+                recoverableWorkspaces = found
+            }
+        }
+    }
+
     val snackbarHostState = remember { SnackbarHostState() }
     var activeTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var activeOverlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
@@ -399,13 +455,6 @@ private fun BillingWorkspaceShell(
         }
     }
 
-    var isUsingDefaultSeedPwd by remember(sessionMode) {
-        mutableStateOf(
-            sessionMode is SessionMode.LocalAccount &&
-                localCredentialManager.isUsingDefaultSeedPassword(sessionMode.userId)
-        )
-    }
-
     var showGoogleConsentDialog by remember { mutableStateOf(false) }
     var showUserIdBackupSetupDialog by remember { mutableStateOf(false) }
     var showDisableBackupDialog by remember { mutableStateOf(false) }
@@ -454,6 +503,12 @@ private fun BillingWorkspaceShell(
             return
         }
 
+        if (!preview.cloudReachable && !preview.local.hasAnyBillingData) {
+            isBackupTransitioning = false
+            viewModel.showMessage("Could not reach cloud server — staying offline so your data stays safe.")
+            return
+        }
+
         if (preview.local.hasAnyBillingData || preview.cloud.hasAnyBillingData) {
             isBackupTransitioning = false
             pendingMigration = PendingCloudMigration(
@@ -474,8 +529,8 @@ private fun BillingWorkspaceShell(
                 linkedLocalUserId = localUserId
             )
             isBackupTransitioning = false
+            onPostSessionBanner("Cloud Backup is now ON")
             activateCloudConsent(cloudUid, cloudEmail, localUserId, recoveryEmail)
-            viewModel.showMessage("Cloud Backup is now ON")
         }
     }
 
@@ -504,12 +559,24 @@ private fun BillingWorkspaceShell(
 
     fun openNewInvoiceChecked(
         prefillCustomer: Customer? = null,
-        prefillRecurring: RecurringSchedule? = null
+        prefillRecurring: RecurringSchedule? = null,
+        sourceQuotation: Quotation? = null
     ) {
         if (viewModel.canStartNewInvoice()) {
             activeOverlay = ActiveOverlay.InvoiceEditor(
                 prefillCustomer = prefillCustomer,
-                prefillRecurring = prefillRecurring
+                prefillRecurring = prefillRecurring,
+                sourceQuotation = sourceQuotation
+            )
+        }
+    }
+
+    fun openNewQuotationChecked(
+        prefillCustomer: Customer? = null
+    ) {
+        if (viewModel.canStartNewQuotation()) {
+            activeOverlay = ActiveOverlay.QuotationEditor(
+                prefillCustomer = prefillCustomer
             )
         }
     }
@@ -596,12 +663,14 @@ private fun BillingWorkspaceShell(
                         existingInvoice = overlay.existing,
                         prefillCustomer = overlay.prefillCustomer,
                         prefillRecurring = overlay.prefillRecurring,
+                        prefillQuotation = overlay.sourceQuotation,
                         onBack = { activeOverlay = ActiveOverlay.None },
-                        onSave = { invoice, saveCust, openPdf, sourceRecurringId ->
+                        onSave = { invoice, saveCust, openPdf, sourceRecurringId, sourceQuotationId ->
                             viewModel.saveInvoice(
                                 invoice = invoice,
                                 saveCustomerToDirectory = saveCust,
-                                sourceRecurringId = sourceRecurringId
+                                sourceRecurringId = sourceRecurringId,
+                                sourceQuotationId = sourceQuotationId
                             ) { savedId ->
                                 activeOverlay = if (openPdf) {
                                     ActiveOverlay.PdfPreview(savedId)
@@ -638,6 +707,55 @@ private fun BillingWorkspaceShell(
                     }
                 }
 
+                is ActiveOverlay.QuotationEditor -> {
+                    QuotationEditorScreen(
+                        workspace = workspace,
+                        existingQuotation = overlay.existing,
+                        prefillCustomer = overlay.prefillCustomer,
+                        onBack = { activeOverlay = ActiveOverlay.None },
+                        onSave = { quotation, saveCust, openPdf ->
+                            viewModel.saveQuotation(
+                                quotation = quotation,
+                                saveCustomerToDirectory = saveCust
+                            ) { savedId ->
+                                activeOverlay = if (openPdf) {
+                                    ActiveOverlay.QuotationPdfPreview(savedId)
+                                } else {
+                                    ActiveOverlay.None
+                                }
+                            }
+                        }
+                    )
+                }
+
+                is ActiveOverlay.QuotationPdfPreview -> {
+                    val targetQuotation = workspace.quotations.firstOrNull { it.id == overlay.quotationId }
+                    if (targetQuotation == null) {
+                        activeOverlay = ActiveOverlay.None
+                    } else {
+                        QuotationPdfPreviewScreen(
+                            quotation = targetQuotation,
+                            profile = workspace.profile,
+                            isLatestInSeries = workspace.isLatestQuotationInSeries(targetQuotation),
+                            onBack = { activeOverlay = ActiveOverlay.None },
+                            onEdit = {
+                                activeOverlay = ActiveOverlay.QuotationEditor(existing = targetQuotation)
+                            },
+                            onUpdateStatus = { nextStatus ->
+                                viewModel.updateQuotationStatus(targetQuotation.id, nextStatus)
+                            },
+                            onConvertToInvoice = {
+                                openNewInvoiceChecked(sourceQuotation = targetQuotation)
+                            },
+                            onDelete = { reuseNumber ->
+                                viewModel.deleteQuotation(targetQuotation.id, reuseNumber)
+                                activeOverlay = ActiveOverlay.None
+                            },
+                            onMessage = { viewModel.showMessage(it) }
+                        )
+                    }
+                }
+
                 ActiveOverlay.None -> {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val useRail = maxWidth >= 680.dp
@@ -667,15 +785,28 @@ private fun BillingWorkspaceShell(
                                 }
                             },
                             floatingActionButton = {
-                                if (activeTab == MainTab.DASHBOARD || activeTab == MainTab.INVOICES) {
-                                    ExtendedFloatingActionButton(
-                                        onClick = { openNewInvoiceChecked() },
-                                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                                        text = { Text("New Invoice") },
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.testTag("fab_new_invoice")
-                                    )
+                                when (activeTab) {
+                                    MainTab.DASHBOARD, MainTab.INVOICES -> {
+                                        ExtendedFloatingActionButton(
+                                            onClick = { openNewInvoiceChecked() },
+                                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                            text = { Text("New Invoice") },
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.testTag("fab_new_invoice")
+                                        )
+                                    }
+                                    MainTab.QUOTATIONS -> {
+                                        ExtendedFloatingActionButton(
+                                            onClick = { openNewQuotationChecked() },
+                                            icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                            text = { Text("New Quote") },
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.testTag("fab_new_quotation")
+                                        )
+                                    }
+                                    else -> Unit
                                 }
                             }
                         ) { innerPadding ->
@@ -688,14 +819,33 @@ private fun BillingWorkspaceShell(
                                     NavigationRail(
                                         header = {
                                             FloatingActionButton(
-                                                onClick = { openNewInvoiceChecked() },
+                                                onClick = {
+                                                    if (activeTab == MainTab.QUOTATIONS) {
+                                                        openNewQuotationChecked()
+                                                    } else {
+                                                        openNewInvoiceChecked()
+                                                    }
+                                                },
                                                 containerColor = MaterialTheme.colorScheme.primary,
                                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                                 modifier = Modifier
                                                     .padding(vertical = 8.dp)
-                                                    .testTag("rail_new_invoice")
+                                                    .testTag(
+                                                        if (activeTab == MainTab.QUOTATIONS) {
+                                                            "rail_new_quotation"
+                                                        } else {
+                                                            "rail_new_invoice"
+                                                        }
+                                                    )
                                             ) {
-                                                Icon(Icons.Filled.Add, contentDescription = "New Invoice")
+                                                Icon(
+                                                    Icons.Filled.Add,
+                                                    contentDescription = if (activeTab == MainTab.QUOTATIONS) {
+                                                        "New Quotation"
+                                                    } else {
+                                                        "New Invoice"
+                                                    }
+                                                )
                                             }
                                         }
                                     ) {
@@ -779,6 +929,25 @@ private fun BillingWorkspaceShell(
                                             )
                                         }
 
+                                        MainTab.QUOTATIONS -> {
+                                            QuotationsScreen(
+                                                workspace = workspace,
+                                                onCreateQuotation = { openNewQuotationChecked() },
+                                                onPreviewQuotation = { quote ->
+                                                    activeOverlay = ActiveOverlay.QuotationPdfPreview(quote.id)
+                                                },
+                                                onEditQuotation = { quote ->
+                                                    activeOverlay = ActiveOverlay.QuotationEditor(existing = quote)
+                                                },
+                                                onConvertToInvoice = { quote ->
+                                                    openNewInvoiceChecked(sourceQuotation = quote)
+                                                },
+                                                onDeleteQuotation = { quote, reuseNumber ->
+                                                    viewModel.deleteQuotation(quote.id, reuseNumber)
+                                                }
+                                            )
+                                        }
+
                                         MainTab.CUSTOMERS -> {
                                             CustomersScreen(
                                                 workspace = workspace,
@@ -788,6 +957,9 @@ private fun BillingWorkspaceShell(
                                                 onCreateInvoiceForCustomer = { cust ->
                                                     openNewInvoiceChecked(prefillCustomer = cust)
                                                 },
+                                                onCreateQuotationForCustomer = { cust ->
+                                                    openNewQuotationChecked(prefillCustomer = cust)
+                                                },
                                                 onPreviewInvoice = { inv -> activeOverlay = ActiveOverlay.PdfPreview(inv.id) }
                                             )
                                         }
@@ -796,7 +968,6 @@ private fun BillingWorkspaceShell(
                                             SettingsScreen(
                                                 workspace = workspace,
                                                 userEmail = userEmail,
-                                                isUsingDefaultLocalPassword = isUsingDefaultSeedPwd,
                                                 onSaveProfile = { profile -> viewModel.saveBusinessProfile(profile) },
                                                 onSaveTaxPreset = { preset -> viewModel.saveTaxPreset(preset) },
                                                 onDeleteTaxPreset = { id -> viewModel.deleteTaxPreset(id) },
@@ -815,7 +986,6 @@ private fun BillingWorkspaceShell(
                                                             }
                                                             when (res) {
                                                                 is LocalAuthResult.Success -> {
-                                                                    isUsingDefaultSeedPwd = false
                                                                     viewModel.showMessage("Local password updated")
                                                                     onResult(null)
                                                                 }
@@ -837,6 +1007,17 @@ private fun BillingWorkspaceShell(
                                                 onRestorePortableBackup = { bundle, onDone ->
                                                     viewModel.restorePortableBackup(bundle) { res ->
                                                         onDone(res.isSuccess)
+                                                    }
+                                                },
+                                                onRecoverOfflineWorkspaces = {
+                                                    scope.launch {
+                                                        val excludeKey = if (accessPolicy.isCloudSynced) "" else localStoreWorkspaceId
+                                                        val found = OnDeviceWorkspaceRecovery.scanRecoverableWorkspaces(context, excludeKey)
+                                                        if (found.isEmpty()) {
+                                                            viewModel.showMessage("No other offline workspaces with bills found on this device")
+                                                        } else {
+                                                            recoverableWorkspaces = found
+                                                        }
                                                     }
                                                 },
                                                 onOpenAuth = onRequestAuthScreen,
@@ -1033,11 +1214,16 @@ private fun BillingWorkspaceShell(
                     )
                     isBackupTransitioning = false
                     res.onSuccess { stats ->
-                        activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
+                        val serverBills = mig.preview.cloud.invoiceCount
+                        val serverQuotes = mig.preview.cloud.quotationCount
+                        val msg = if (serverBills > 0 || serverQuotes > 0) {
+                            "Cloud Backup ON • Downloaded $serverBills bill(s) & $serverQuotes quote(s); uploaded ${stats.uploadedInvoices} bill(s) & ${stats.uploadedQuotations} quote(s)"
+                        } else {
+                            "Cloud Backup ON • Uploaded ${stats.uploadedInvoices} bill(s), ${stats.uploadedQuotations} quote(s) & ${stats.uploadedCustomers} customer(s)"
+                        }
+                        onPostSessionBanner(msg)
                         pendingMigration = null
-                        viewModel.showMessage(
-                            "Cloud Backup ON • Uploaded ${stats.uploadedInvoices} bill(s) & ${stats.uploadedCustomers} customer(s)"
-                        )
+                        activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
                     }.onFailure { err ->
                         viewModel.showMessage(
                             "Upload failed (${err.localizedMessage ?: "check network"}). Backup stays OFF."
@@ -1058,9 +1244,11 @@ private fun BillingWorkspaceShell(
                         linkedLocalUserId = mig.localUserId
                     )
                     isBackupTransitioning = false
-                    activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
+                    onPostSessionBanner(
+                        "Cloud Backup ON • Downloaded ${mig.preview.cloud.invoiceCount} bill(s), ${mig.preview.cloud.quotationCount} quote(s) & ${mig.preview.cloud.customerCount} customer(s) from server"
+                    )
                     pendingMigration = null
-                    viewModel.showMessage("Cloud Backup is now ON")
+                    activateCloudConsent(mig.cloudUid, mig.cloudEmail, mig.localUserId, mig.recoveryEmail)
                 }
             },
             onCancel = {
@@ -1089,8 +1277,8 @@ private fun BillingWorkspaceShell(
                     }
                     isBackupTransitioning = false
                     showDisableBackupDialog = false
+                    onPostSessionBanner("Offline copy saved. Cloud Backup is now OFF.")
                     onConsentStateChanged()
-                    viewModel.showMessage("Offline copy saved. Cloud Backup is now OFF.")
                 }
             },
             onDismiss = {
@@ -1119,6 +1307,27 @@ private fun BillingWorkspaceShell(
             }
         )
     }
+
+    if (recoverableWorkspaces.isNotEmpty() && pendingMigration == null) {
+        RecoverOnDeviceDataDialog(
+            workspaces = recoverableWorkspaces,
+            isRecovering = isRecoveringWorkspaces,
+            onRecoverAll = {
+                isRecoveringWorkspaces = true
+                viewModel.recoverOnDeviceWorkspaces(recoverableWorkspaces) { res ->
+                    isRecoveringWorkspaces = false
+                    if (res.isSuccess) {
+                        recoverableWorkspaces = emptyList()
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isRecoveringWorkspaces) {
+                    recoverableWorkspaces = emptyList()
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1132,6 +1341,9 @@ private fun CapLimitUpgradeDialog(
         CapLimitType.INVOICE_LIMIT ->
             "Guest Invoice Limit Reached (${WorkspaceAccessPolicy.GUEST_MAX_INVOICES}/${WorkspaceAccessPolicy.GUEST_MAX_INVOICES})" to
                 "You can still view, edit, and export PDFs for your existing guest invoices. Sign in with a User ID & Password or Google account for unlimited invoices (guest bills stay separate from your Google cloud account)."
+        CapLimitType.QUOTATION_LIMIT ->
+            "Guest Quotation Limit Reached (${WorkspaceAccessPolicy.GUEST_MAX_QUOTATIONS}/${WorkspaceAccessPolicy.GUEST_MAX_QUOTATIONS})" to
+                "You can still edit, share, or convert your existing guest quotations. Sign in with a User ID & Password or Google account for unlimited GST and Non-GST quotations."
         CapLimitType.CUSTOMER_LIMIT ->
             "Guest Customer Limit Reached (${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS}/${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS})" to
                 "Guest Mode allows saving up to ${WorkspaceAccessPolicy.GUEST_MAX_CUSTOMERS} customers. Sign in with a User ID & Password or Google account to save unlimited clients."
@@ -1140,7 +1352,7 @@ private fun CapLimitUpgradeDialog(
                 "Automated recurring billing schedules and due-date notifications unlock when signed in with a User ID & Password or Google account."
         CapLimitType.CLOUD_SYNC_LOCKED ->
             "Cloud Sync Requires Google Sign-In" to
-                "Sign in with Google to back up your GST invoices, customers, and business branding across multiple devices."
+                "Sign in with Google to back up your GST invoices, quotations, customers, and business branding across multiple devices."
     }
 
     AlertDialog(

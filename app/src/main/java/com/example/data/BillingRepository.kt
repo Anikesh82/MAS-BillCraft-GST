@@ -28,6 +28,11 @@ data class ObservedInvoices(
     val syncMetadata: SyncMetadata
 )
 
+data class ObservedQuotations(
+    val quotations: List<Quotation>,
+    val syncMetadata: SyncMetadata
+)
+
 class BillingRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
@@ -99,6 +104,8 @@ class BillingRepository(
                 "nextInvoiceNumber" to profile.nextInvoiceNumber.coerceIn(1L, 9_999_999L),
                 "nonGstPrefix" to profile.nonGstPrefix.trim().uppercase().ifEmpty { "BILL" }.take(16),
                 "nextNonGstInvoiceNumber" to profile.nextNonGstInvoiceNumber.coerceIn(1L, 9_999_999L),
+                "quotationPrefix" to profile.quotationPrefix.trim().uppercase().ifEmpty { "QTN" }.take(16),
+                "nextQuotationNumber" to profile.nextQuotationNumber.coerceIn(1L, 9_999_999L),
                 "defaultCurrency" to profile.defaultCurrency.trim().uppercase().ifEmpty { "INR" }.take(6),
                 "defaultTax1Label" to profile.defaultTax1Label.trim().ifEmpty { "CGST" }.take(24),
                 "defaultTax1Rate" to profile.defaultTax1Rate.coerceIn(0.0, 100.0),
@@ -147,6 +154,26 @@ class BillingRepository(
                 .update(
                     mapOf(
                         fieldName to nextNumber.coerceIn(1L, 9_999_999L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateQuotationSequence(userId: String, nextNumber: Long): Result<Unit> {
+        val path = "users/$userId/profile/business"
+        return try {
+            val uid = requireUserId(userId)
+            userRoot(uid).collection("profile").document("business")
+                .update(
+                    mapOf(
+                        "nextQuotationNumber" to nextNumber.coerceIn(1L, 9_999_999L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -355,6 +382,176 @@ class BillingRepository(
             val uid = requireUserId(userId)
             require(invoiceId.isNotBlank()) { "Invoice ID cannot be blank" }
             userRoot(uid).collection("invoices").document(invoiceId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Quotations (Strictly separate from Invoices) ---
+
+    override fun observeQuotations(userId: String): Flow<ObservedQuotations> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/quotations"
+        emitAll(
+            userRoot(uid).collection("quotations")
+                .snapshots(MetadataChanges.INCLUDE)
+                .map { snapshot ->
+                    val list = snapshot.toObjects(
+                        Quotation::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareByDescending<Quotation> { it.issueDateMillis }
+                            .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    )
+                    ObservedQuotations(
+                        quotations = list,
+                        syncMetadata = SyncMetadata(
+                            fromCache = snapshot.metadata.isFromCache,
+                            pendingWrites = snapshot.metadata.hasPendingWrites()
+                        )
+                    )
+                }
+                .catch { error ->
+                    handleFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    override suspend fun saveQuotation(userId: String, quotation: Quotation): Result<String> {
+        val isUpdate = quotation.id.isNotBlank()
+        val path = "users/$userId/quotations/${quotation.id.ifBlank { "new" }}"
+        return try {
+            val uid = requireUserId(userId)
+            val collection = userRoot(uid).collection("quotations")
+            val docRef = if (isUpdate) collection.document(quotation.id) else collection.document()
+            val itemMaps = quotation.items.take(50).map { it.toMap() }
+            require(itemMaps.isNotEmpty()) { "Quotation must have at least one line item" }
+
+            val persistedStatus = when (val parsed = quotation.parsedStatus()) {
+                QuotationStatus.EXPIRED -> QuotationStatus.SENT.name
+                else -> parsed.name
+            }
+
+            val fields = mutableMapOf<String, Any>(
+                "quotationNumber" to quotation.quotationNumber.trim().take(40),
+                "issueDateMillis" to quotation.issueDateMillis.coerceAtLeast(0L),
+                "validUntilMillis" to quotation.validUntilMillis.coerceAtLeast(0L),
+                "status" to persistedStatus,
+                "currencyCode" to quotation.currencyCode.trim().uppercase().ifEmpty { "INR" }.take(6),
+                "customerId" to quotation.customerId.trim().take(128),
+                "customerName" to quotation.customerName.trim().take(140),
+                "customerRegisteredAddress" to quotation.customerRegisteredAddress.trim().take(350),
+                "customerShippingAddress" to quotation.customerShippingAddress.trim().take(350),
+                "customerPan" to quotation.customerPan.trim().uppercase().take(20),
+                "customerGst" to quotation.customerGst.trim().uppercase().take(30),
+                "customerPhone" to quotation.customerPhone.trim().take(30),
+                "customerEmail" to quotation.customerEmail.trim().take(120),
+                "businessName" to quotation.businessName.trim().ifEmpty { "My Business" }.take(140),
+                "businessGst" to quotation.businessGst.trim().uppercase().take(30),
+                "businessAddress" to quotation.businessAddress.trim().take(350),
+                "businessEmail" to quotation.businessEmail.trim().take(120),
+                "businessPhones" to quotation.businessPhones.trim().take(80),
+                "supportPhone" to quotation.supportPhone.trim().take(30),
+                "supportEmail" to quotation.supportEmail.trim().take(120),
+                "signatoryLabel" to quotation.signatoryLabel.trim().ifEmpty { "Authorised Signature" }.take(80),
+                "items" to itemMaps,
+                "subtotal" to quotation.subtotal.coerceAtLeast(0.0),
+                "tax1Label" to quotation.tax1Label.trim().take(24),
+                "tax1Rate" to quotation.tax1Rate.coerceIn(0.0, 100.0),
+                "tax1Amount" to quotation.tax1Amount.coerceAtLeast(0.0),
+                "tax2Label" to quotation.tax2Label.trim().take(24),
+                "tax2Rate" to quotation.tax2Rate.coerceIn(0.0, 100.0),
+                "tax2Amount" to quotation.tax2Amount.coerceAtLeast(0.0),
+                "useDualTax" to quotation.useDualTax,
+                "nonGst" to quotation.nonGst,
+                "grandTotal" to quotation.grandTotal.coerceAtLeast(0.0),
+                "amountInWords" to quotation.amountInWords.trim().ifEmpty { "Zero Only" }.take(400),
+                "terms" to quotation.terms.map { it.trim().take(240) }.filter { it.isNotEmpty() }.take(15),
+                "notes" to quotation.notes.trim().take(400),
+                "convertedInvoiceId" to quotation.convertedInvoiceId.trim().take(128),
+                "convertedInvoiceNumber" to quotation.convertedInvoiceNumber.trim().take(40),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isUpdate) {
+                docRef.update(fields).await()
+            } else {
+                fields["userId"] = uid
+                fields["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(fields).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateQuotationStatus(
+        userId: String,
+        quotationId: String,
+        status: QuotationStatus
+    ): Result<Unit> {
+        val path = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireUserId(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID cannot be blank" }
+            userRoot(uid).collection("quotations").document(quotationId)
+                .update(
+                    mapOf(
+                        "status" to status.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun markQuotationConverted(
+        userId: String,
+        quotationId: String,
+        invoiceId: String,
+        invoiceNumber: String
+    ): Result<Unit> {
+        val path = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireUserId(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID cannot be blank" }
+            userRoot(uid).collection("quotations").document(quotationId)
+                .update(
+                    mapOf(
+                        "status" to QuotationStatus.CONVERTED.name,
+                        "convertedInvoiceId" to invoiceId.trim().take(128),
+                        "convertedInvoiceNumber" to invoiceNumber.trim().take(40),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteQuotation(userId: String, quotationId: String): Result<Unit> {
+        val path = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireUserId(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID cannot be blank" }
+            userRoot(uid).collection("quotations").document(quotationId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

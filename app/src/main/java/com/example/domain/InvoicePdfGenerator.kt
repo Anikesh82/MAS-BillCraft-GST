@@ -11,21 +11,127 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.example.data.Invoice
+import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceStatus
+import com.example.data.Quotation
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+internal data class PdfBillDocument(
+    val isQuotation: Boolean,
+    val documentNumber: String,
+    val issueDateMillis: Long,
+    val secondaryDateMillis: Long,
+    val secondaryDateLabel: String,
+    val isNonGst: Boolean,
+    val isVoid: Boolean,
+    val currencyCode: String,
+    val clientBlock: FormattedClientBlock,
+    val fallbackCustomerName: String,
+    val businessName: String,
+    val businessGst: String,
+    val businessAddress: String,
+    val businessEmail: String,
+    val businessPhones: String,
+    val supportPhone: String,
+    val supportEmail: String,
+    val signatoryLabel: String,
+    val items: List<InvoiceLineItem>,
+    val subtotal: Double,
+    val tax1Label: String,
+    val tax1Rate: Double,
+    val tax1Amount: Double,
+    val tax2Label: String,
+    val tax2Rate: Double,
+    val tax2Amount: Double,
+    val useDualTax: Boolean,
+    val grandTotal: Double,
+    val amountInWords: String,
+    val terms: List<String>,
+    val notes: String = ""
+) {
+    companion object {
+        fun fromInvoice(invoice: Invoice): PdfBillDocument = PdfBillDocument(
+            isQuotation = false,
+            documentNumber = invoice.invoiceNumber,
+            issueDateMillis = invoice.issueDateMillis,
+            secondaryDateMillis = invoice.dueDateMillis,
+            secondaryDateLabel = "DUE DATE",
+            isNonGst = invoice.isNonGst,
+            isVoid = invoice.parsedStatus() == InvoiceStatus.VOID,
+            currencyCode = invoice.currencyCode,
+            clientBlock = ClientDisplayFormatter.format(invoice),
+            fallbackCustomerName = invoice.customerName.trim(),
+            businessName = invoice.businessName,
+            businessGst = invoice.businessGst,
+            businessAddress = invoice.businessAddress,
+            businessEmail = invoice.businessEmail,
+            businessPhones = invoice.businessPhones,
+            supportPhone = invoice.supportPhone,
+            supportEmail = invoice.supportEmail,
+            signatoryLabel = invoice.signatoryLabel,
+            items = invoice.items,
+            subtotal = invoice.subtotal,
+            tax1Label = invoice.tax1Label,
+            tax1Rate = invoice.tax1Rate,
+            tax1Amount = invoice.tax1Amount,
+            tax2Label = invoice.tax2Label,
+            tax2Rate = invoice.tax2Rate,
+            tax2Amount = invoice.tax2Amount,
+            useDualTax = invoice.useDualTax,
+            grandTotal = invoice.grandTotal,
+            amountInWords = invoice.amountInWords,
+            terms = invoice.terms,
+            notes = ""
+        )
+
+        fun fromQuotation(quotation: Quotation): PdfBillDocument = PdfBillDocument(
+            isQuotation = true,
+            documentNumber = quotation.quotationNumber,
+            issueDateMillis = quotation.issueDateMillis,
+            secondaryDateMillis = quotation.validUntilMillis,
+            secondaryDateLabel = "VALID UNTIL",
+            isNonGst = quotation.nonGst,
+            isVoid = false,
+            currencyCode = quotation.currencyCode,
+            clientBlock = ClientDisplayFormatter.format(quotation),
+            fallbackCustomerName = quotation.customerName.trim(),
+            businessName = quotation.businessName,
+            businessGst = quotation.businessGst,
+            businessAddress = quotation.businessAddress,
+            businessEmail = quotation.businessEmail,
+            businessPhones = quotation.businessPhones,
+            supportPhone = quotation.supportPhone,
+            supportEmail = quotation.supportEmail,
+            signatoryLabel = quotation.signatoryLabel,
+            items = quotation.items,
+            subtotal = quotation.subtotal,
+            tax1Label = quotation.tax1Label,
+            tax1Rate = quotation.tax1Rate,
+            tax1Amount = quotation.tax1Amount,
+            tax2Label = quotation.tax2Label,
+            tax2Rate = quotation.tax2Rate,
+            tax2Amount = quotation.tax2Amount,
+            useDualTax = quotation.useDualTax,
+            grandTotal = quotation.grandTotal,
+            amountInWords = quotation.amountInWords,
+            terms = quotation.terms,
+            notes = quotation.notes.trim()
+        )
+    }
+}
+
 /**
- * Generates an exact-match bordered A4 GST Tax Invoice PDF matching the user's sample layout:
- * - Top header with GST NO. (top-left), DATE (top-right), centered Business Name, optional Logo,
- *   Address, Email & Mobile numbers
- * - Bold underlined INVOICE number banner
- * - Ref to: customer block (Account Name, Registered Address, PAN, G.S.T. NO., Shipping Address)
+ * Generates bordered A4 GST Tax Invoice and GST Quotation PDFs:
+ * - Top header with GST NO. / QUOTATION badge (top-left), DATE (top-right), centered Business Name,
+ *   optional Logo, Address, Email & Mobile numbers
+ * - Bold underlined INVOICE / QUOTATION number banner (+ VALID UNTIL date on Quotations)
+ * - Ref to / Quote For customer block (Account Name, Registered Address, PAN, G.S.T. NO., Shipping Address)
  * - 5-column itemized table (S.No, Description, Qty, Unit Price, Amount) with subtle centered watermark
- * - Separate CGST & SGST (or custom regional tax) rows, Total Amount Inclusive of Tax, and Amount in Words
+ * - Separate CGST & SGST (or custom regional tax) rows, Total Amount / Quoted Total, and Amount in Words
  * - Numbered Terms & Conditions + Authorised Signature
  * - Bottom thank-you & support contact footer
  */
@@ -53,11 +159,45 @@ object InvoicePdfGenerator {
         logoBitmap: Bitmap? = null,
         watermarkEnabled: Boolean = true,
         template: InvoiceTemplate = InvoiceTemplate.CLASSIC_BORDERED
+    ): File = generateDocumentPdfFile(
+        context = context,
+        subDir = "invoices",
+        defaultBaseName = "GST_Invoice",
+        doc = PdfBillDocument.fromInvoice(invoice),
+        logoBitmap = logoBitmap,
+        watermarkEnabled = watermarkEnabled,
+        template = template
+    )
+
+    fun generateQuotationPdfFile(
+        context: Context,
+        quotation: Quotation,
+        logoBitmap: Bitmap? = null,
+        watermarkEnabled: Boolean = true,
+        template: InvoiceTemplate = InvoiceTemplate.CLASSIC_BORDERED
+    ): File = generateDocumentPdfFile(
+        context = context,
+        subDir = "quotations",
+        defaultBaseName = "GST_Quotation",
+        doc = PdfBillDocument.fromQuotation(quotation),
+        logoBitmap = logoBitmap,
+        watermarkEnabled = watermarkEnabled,
+        template = template
+    )
+
+    private fun generateDocumentPdfFile(
+        context: Context,
+        subDir: String,
+        defaultBaseName: String,
+        doc: PdfBillDocument,
+        logoBitmap: Bitmap?,
+        watermarkEnabled: Boolean,
+        template: InvoiceTemplate
     ): File {
-        val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
-        val safeName = invoice.invoiceNumber
+        val dir = File(context.cacheDir, subDir).apply { mkdirs() }
+        val safeName = doc.documentNumber
             .replace(Regex("[^A-Za-z0-9_\\-]"), "_")
-            .ifBlank { "GST_Invoice" }
+            .ifBlank { defaultBaseName }
         val suffix = if (template == InvoiceTemplate.CLASSIC_BORDERED) "" else "_${template.id}"
         val outputFile = File(dir, "${safeName}${suffix}.pdf")
 
@@ -66,7 +206,7 @@ object InvoicePdfGenerator {
             if (template == InvoiceTemplate.MODERN_LEDGER) {
                 AlternativeInvoicePdfRenderers.renderModernLedger(
                     document = document,
-                    invoice = invoice,
+                    doc = doc,
                     logoBitmap = logoBitmap,
                     watermarkEnabled = watermarkEnabled
                 )
@@ -76,7 +216,7 @@ object InvoicePdfGenerator {
             if (template == InvoiceTemplate.MINIMAL_EXECUTIVE) {
                 AlternativeInvoicePdfRenderers.renderMinimalExecutive(
                     document = document,
-                    invoice = invoice,
+                    doc = doc,
                     logoBitmap = logoBitmap,
                     watermarkEnabled = watermarkEnabled
                 )
@@ -159,12 +299,19 @@ object InvoicePdfGenerator {
             canvas.drawRect(MARGIN_L, MARGIN_T, MARGIN_R, MARGIN_B, borderPaint)
 
             // --- 1. TOP HEADER ---
-            if (!invoice.isNonGst) {
-                val gstDisplay = if (invoice.businessGst.isNotBlank()) "GST NO. ${invoice.businessGst}" else "TAX INVOICE"
+            if (doc.isQuotation) {
+                val leftBadge = when {
+                    doc.isNonGst -> "QUOTATION (NON-GST)"
+                    doc.businessGst.isNotBlank() -> "GST QUOTATION  |  GST NO. ${doc.businessGst}"
+                    else -> "GST QUOTATION"
+                }
+                canvas.drawText(leftBadge, MARGIN_L + 6f, MARGIN_T + 15f, textBold9)
+            } else if (!doc.isNonGst) {
+                val gstDisplay = if (doc.businessGst.isNotBlank()) "GST NO. ${doc.businessGst}" else "TAX INVOICE"
                 canvas.drawText(gstDisplay, MARGIN_L + 6f, MARGIN_T + 15f, textBold9)
             }
 
-            val dateStr = "DATE: ${dateFormatter.format(Date(invoice.issueDateMillis))}"
+            val dateStr = "DATE: ${dateFormatter.format(Date(doc.issueDateMillis))}"
             val dateWidth = textBold9.measureText(dateStr)
             canvas.drawText(dateStr, MARGIN_R - 8f - dateWidth, MARGIN_T + 15f, textBold9)
 
@@ -189,7 +336,7 @@ object InvoicePdfGenerator {
                 headerCursorY += 28f
             }
 
-            val bizName = invoice.businessName.ifBlank { "YOUR BUSINESS NAME" }.uppercase(Locale.ENGLISH)
+            val bizName = doc.businessName.ifBlank { "YOUR BUSINESS NAME" }.uppercase(Locale.ENGLISH)
             val fittedTitlePaint = Paint(businessTitlePaint)
             while (fittedTitlePaint.measureText(bizName) > (MARGIN_R - MARGIN_L - 40f) && fittedTitlePaint.textSize > 13f) {
                 fittedTitlePaint.textSize -= 1f
@@ -201,16 +348,16 @@ object InvoicePdfGenerator {
                 textAlign = Paint.Align.CENTER
                 textSize = 8.4f
             }
-            if (invoice.businessAddress.isNotBlank()) {
-                val addrLines = wrapText(invoice.businessAddress.uppercase(Locale.ENGLISH), subHeaderPaint, MARGIN_R - MARGIN_L - 40f)
+            if (doc.businessAddress.isNotBlank()) {
+                val addrLines = wrapText(doc.businessAddress.uppercase(Locale.ENGLISH), subHeaderPaint, MARGIN_R - MARGIN_L - 40f)
                 addrLines.take(2).forEach { line ->
                     canvas.drawText(line, centerX, headerCursorY, subHeaderPaint)
                     headerCursorY += 11f
                 }
             }
             val contactParts = buildList {
-                if (invoice.businessEmail.isNotBlank()) add("EMAIL- ${invoice.businessEmail.uppercase(Locale.ENGLISH)}")
-                if (invoice.businessPhones.isNotBlank()) add("MOB. No. ${invoice.businessPhones}")
+                if (doc.businessEmail.isNotBlank()) add("EMAIL- ${doc.businessEmail.uppercase(Locale.ENGLISH)}")
+                if (doc.businessPhones.isNotBlank()) add("MOB. No. ${doc.businessPhones}")
             }
             if (contactParts.isNotEmpty()) {
                 canvas.drawText(contactParts.joinToString(" | "), centerX, headerCursorY, subHeaderPaint)
@@ -220,20 +367,26 @@ object InvoicePdfGenerator {
             val headerBottomY = maxOf(headerCursorY + 6f, MARGIN_T + 96f)
             canvas.drawLine(MARGIN_L, headerBottomY, MARGIN_R, headerBottomY, borderPaint)
 
-            // --- 2. INVOICE BANNER ---
+            // --- 2. DOCUMENT BANNER ---
             val bannerBottomY = headerBottomY + 24f
-            val invoiceBannerPaint = Paint(textBold12).apply { isUnderlineText = true }
-            canvas.drawText("INVOICE: ${invoice.invoiceNumber}", MARGIN_L + 6f, headerBottomY + 16f, invoiceBannerPaint)
+            val docBannerPaint = Paint(textBold12).apply { isUnderlineText = true }
+            val bannerPrefix = if (doc.isQuotation) "QUOTATION" else "INVOICE"
+            canvas.drawText("$bannerPrefix: ${doc.documentNumber}", MARGIN_L + 6f, headerBottomY + 16f, docBannerPaint)
+            if (doc.isQuotation && doc.secondaryDateMillis > 0L) {
+                val validStr = "${doc.secondaryDateLabel}: ${dateFormatter.format(Date(doc.secondaryDateMillis))}"
+                val validPaint = Paint(textBold9).apply { textAlign = Paint.Align.RIGHT }
+                canvas.drawText(validStr, MARGIN_R - 8f, headerBottomY + 16f, validPaint)
+            }
             canvas.drawLine(MARGIN_L, bannerBottomY, MARGIN_R, bannerBottomY, borderPaint)
 
-            // --- 3. REF TO / CUSTOMER BLOCK ---
-            val clientBlock = ClientDisplayFormatter.format(invoice)
+            // --- 3. REF TO / QUOTE FOR CUSTOMER BLOCK ---
+            val clientBlock = doc.clientBlock
             var custY = bannerBottomY + 15f
             val maxCustWidth = MARGIN_R - MARGIN_L - 16f
-            canvas.drawText("Ref to:", MARGIN_L + 6f, custY, textBold10)
+            canvas.drawText(if (doc.isQuotation) "Quote For:" else "Ref to:", MARGIN_L + 6f, custY, textBold10)
             custY += 15f
 
-            val accountDisplay = clientBlock.displayName.ifBlank { invoice.customerName.trim() }
+            val accountDisplay = clientBlock.displayName.ifBlank { doc.fallbackCustomerName }
             val accountLines = wrapText("Account Name \u2013 $accountDisplay", textRegular10, maxCustWidth)
             accountLines.forEach { line ->
                 canvas.drawText(line, MARGIN_L + 6f, custY, textRegular10)
@@ -250,7 +403,7 @@ object InvoicePdfGenerator {
 
             val taxIdLine = buildList {
                 if (clientBlock.pan.isNotBlank()) add("PAN - ${clientBlock.pan}")
-                if (!invoice.isNonGst && clientBlock.gst.isNotBlank()) add("G.S.T. NO. \u2013 ${clientBlock.gst}")
+                if (!doc.isNonGst && clientBlock.gst.isNotBlank()) add("G.S.T. NO. \u2013 ${clientBlock.gst}")
             }.joinToString(", ")
             if (taxIdLine.isNotBlank()) {
                 canvas.drawText(taxIdLine, MARGIN_L + 6f, custY, textBold10)
@@ -275,6 +428,14 @@ object InvoicePdfGenerator {
                 custY += 13f
             }
 
+            if (doc.notes.isNotBlank()) {
+                val noteLines = wrapText("Note: ${doc.notes}", textRegular9, maxCustWidth)
+                noteLines.take(2).forEach { line ->
+                    canvas.drawText(line, MARGIN_L + 6f, custY, textRegular9)
+                    custY += 12f
+                }
+            }
+
             val tableTopY = custY + 4f
             canvas.drawLine(MARGIN_L, tableTopY, MARGIN_R, tableTopY, borderPaint)
 
@@ -283,7 +444,7 @@ object InvoicePdfGenerator {
             val footerTopY = MARGIN_B - footerHeight
 
             val termsLinesToDraw = buildList {
-                invoice.terms.take(6).forEachIndexed { idx, term ->
+                doc.terms.take(6).forEachIndexed { idx, term ->
                     val wrapped = wrapText("${idx + 1}. $term", termsTextPaint, MARGIN_R - MARGIN_L - 16f)
                     addAll(wrapped)
                 }
@@ -295,15 +456,14 @@ object InvoicePdfGenerator {
             val taxRowH = 19f
             val subtotalRowH = 44f
             val taxRowCount = when {
-                invoice.isNonGst -> 0
-                invoice.useDualTax -> 2
+                doc.isNonGst -> 0
+                doc.useDualTax -> 2
                 else -> 1
             }
             val summaryHeight = subtotalRowH + taxRowH * taxRowCount + grandTotalRowH
             val summaryTopY = termsTopY - summaryHeight
             val tableHeaderH = 26f
 
-            // Helper to draw table header on current page
             fun drawTableHeader(c: Canvas, topY: Float): Float {
                 val bottomY = topY + tableHeaderH
                 c.drawLine(MARGIN_L, bottomY, MARGIN_R, bottomY, borderPaint)
@@ -320,7 +480,6 @@ object InvoicePdfGenerator {
                 return bottomY
             }
 
-            // Draw subtle watermark in table area
             fun drawWatermark(c: Canvas, topY: Float, bottomY: Float) {
                 if (!watermarkEnabled) return
                 val wmCenterY = (topY + bottomY) / 2f
@@ -379,15 +538,12 @@ object InvoicePdfGenerator {
                 textAlign = Paint.Align.RIGHT
             }
 
-            val items = invoice.items
-            var currentPageBottomForCols = summaryTopY
-
+            val items = doc.items
             items.forEachIndexed { index, item ->
                 val descLines = wrapText(item.description.ifBlank { "-" }, cellLeftPaint, COL_DESC_R - COL_SNO_R - 12f)
                 val rowH = maxOf(22f, descLines.size * 13f + 10f)
 
                 if (rowCursorY + rowH > maxRowYFirstPage) {
-                    // Finish vertical column lines on current page before opening continuation page
                     drawWatermark(canvas, currentTableTop + tableHeaderH, MARGIN_B - 20f)
                     drawVerticalColumns(canvas, currentTableTop, MARGIN_B, includeInnerRightCols = true, thinLinePaint)
                     document.finishPage(page)
@@ -398,7 +554,7 @@ object InvoicePdfGenerator {
                     canvas.drawColor(Color.WHITE)
                     canvas.drawRect(MARGIN_L, MARGIN_T, MARGIN_R, MARGIN_B, borderPaint)
                     canvas.drawText(
-                        "INVOICE: ${invoice.invoiceNumber} (Page $pageNum)",
+                        "$bannerPrefix: ${doc.documentNumber} (Page $pageNum)",
                         MARGIN_L + 8f,
                         MARGIN_T + 16f,
                         textBold9
@@ -421,22 +577,16 @@ object InvoicePdfGenerator {
                 canvas.drawLine(MARGIN_L, rowCursorY, MARGIN_R, rowCursorY, thinLinePaint)
             }
 
-            // Draw watermark behind empty body space on final page
             drawWatermark(canvas, maxOf(rowCursorY, currentTableTop + tableHeaderH), summaryTopY)
 
-            // Draw vertical table column dividers cleanly matching sample PDF:
-            // Col S.No & Col Description extend down to termsTopY (full height including Amount in Words row)
             canvas.drawLine(COL_SNO_R, currentTableTop, COL_SNO_R, termsTopY, thinLinePaint)
             canvas.drawLine(COL_DESC_R, currentTableTop, COL_DESC_R, termsTopY, thinLinePaint)
-            // Qty/UnitPrice divider stops at summaryTopY so Total/CGST/SGST label spans Col3+4
             canvas.drawLine(COL_QTY_R, currentTableTop, COL_QTY_R, summaryTopY, thinLinePaint)
-            // Amount divider extends down to termsTopY
             canvas.drawLine(COL_PRICE_R, currentTableTop, COL_PRICE_R, termsTopY, thinLinePaint)
 
             // --- 5. SUMMARY & SEPARATE TAX LINES ---
             val summaryLabelCenterX = (COL_DESC_R + COL_PRICE_R) / 2f
 
-            // Subtotal ("Total") row
             canvas.drawLine(COL_DESC_R, summaryTopY, MARGIN_R, summaryTopY, borderPaint)
             val subtotalBottomY = summaryTopY + subtotalRowH
             val subtotalLabelPaint = Paint(textRegular10).apply {
@@ -447,22 +597,21 @@ object InvoicePdfGenerator {
                 textSize = 11.0f
                 textAlign = Paint.Align.RIGHT
             }
-            canvas.drawText("Total", summaryLabelCenterX, summaryTopY + subtotalRowH / 2f + 4f, subtotalLabelPaint)
+            canvas.drawText("Subtotal", summaryLabelCenterX, summaryTopY + subtotalRowH / 2f + 4f, subtotalLabelPaint)
             canvas.drawText(
-                MoneyFormatter.formatTableValue(invoice.subtotal),
+                MoneyFormatter.formatTableValue(doc.subtotal),
                 MARGIN_R - 6f,
                 summaryTopY + subtotalRowH / 2f + 4f,
                 subtotalValPaint
             )
             canvas.drawLine(COL_DESC_R, subtotalBottomY, MARGIN_R, subtotalBottomY, thinLinePaint)
 
-            // Tax lines (omitted completely for Non-GST bills)
             var taxCursorY = subtotalBottomY
-            if (!invoice.isNonGst) {
-                val tax1Text = "${invoice.tax1Label.ifBlank { "CGST" }}@${MoneyFormatter.formatRate(invoice.tax1Rate)}"
+            if (!doc.isNonGst) {
+                val tax1Text = "${doc.tax1Label.ifBlank { "CGST" }}@${MoneyFormatter.formatRate(doc.tax1Rate)}"
                 canvas.drawText(tax1Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
                 canvas.drawText(
-                    MoneyFormatter.formatTableValue(invoice.tax1Amount),
+                    MoneyFormatter.formatTableValue(doc.tax1Amount),
                     MARGIN_R - 6f,
                     taxCursorY + 13.5f,
                     cellRightPaint
@@ -470,12 +619,11 @@ object InvoicePdfGenerator {
                 taxCursorY += taxRowH
                 canvas.drawLine(COL_DESC_R, taxCursorY, MARGIN_R, taxCursorY, thinLinePaint)
 
-                // Tax Line 2 (e.g., SGST@9% on separate line)
-                if (invoice.useDualTax) {
-                    val tax2Text = "${invoice.tax2Label.ifBlank { "SGST" }}@${MoneyFormatter.formatRate(invoice.tax2Rate)}"
+                if (doc.useDualTax) {
+                    val tax2Text = "${doc.tax2Label.ifBlank { "SGST" }}@${MoneyFormatter.formatRate(doc.tax2Rate)}"
                     canvas.drawText(tax2Text, summaryLabelCenterX, taxCursorY + 13.5f, taxLinkPaint)
                     canvas.drawText(
-                        MoneyFormatter.formatTableValue(invoice.tax2Amount),
+                        MoneyFormatter.formatTableValue(doc.tax2Amount),
                         MARGIN_R - 6f,
                         taxCursorY + 13.5f,
                         cellRightPaint
@@ -490,7 +638,7 @@ object InvoicePdfGenerator {
 
             val wordsPaint = Paint(textRegular9).apply { textSize = 8.8f }
             val wordsLines = wrapText(
-                "Amount in Words: ${invoice.amountInWords}",
+                "Amount in Words: ${doc.amountInWords}",
                 wordsPaint,
                 COL_DESC_R - COL_SNO_R - 10f
             )
@@ -504,14 +652,20 @@ object InvoicePdfGenerator {
                 textSize = 9.8f
                 textAlign = Paint.Align.CENTER
             }
+            val totalLabel = when {
+                doc.isQuotation && doc.isNonGst -> "Quoted Total"
+                doc.isQuotation -> "Quoted Total Incl. Tax"
+                doc.isNonGst -> "Total Amount"
+                else -> "Total Amount Inclusive of Tax"
+            }
             canvas.drawText(
-                if (invoice.isNonGst) "Total Amount" else "Total Amount Inclusive of Tax",
+                totalLabel,
                 summaryLabelCenterX,
                 grandRowTopY + grandTotalRowH / 2f + 4f,
                 inclusivePaint
             )
 
-            val currencyInfo = CurrencyCatalog.byCode(invoice.currencyCode)
+            val currencyInfo = CurrencyCatalog.byCode(doc.currencyCode)
             val grandSymbolPaint = Paint(textBold12).apply { textSize = 11.5f }
             val grandAmtPaint = Paint(textBold12).apply {
                 textSize = 11.8f
@@ -520,7 +674,7 @@ object InvoicePdfGenerator {
             val grandMidY = grandRowTopY + grandTotalRowH / 2f + 4f
             canvas.drawText(currencyInfo.symbol.trim(), COL_PRICE_R + 6f, grandMidY, grandSymbolPaint)
             canvas.drawText(
-                MoneyFormatter.formatNumber(invoice.grandTotal, invoice.currencyCode, alwaysDecimals = true),
+                MoneyFormatter.formatNumber(doc.grandTotal, doc.currencyCode, alwaysDecimals = true),
                 MARGIN_R - 6f,
                 grandMidY,
                 grandAmtPaint
@@ -538,21 +692,26 @@ object InvoicePdfGenerator {
                 }
             }
 
-            val sigLabel = invoice.signatoryLabel.ifBlank { "Authorised Signature" }
+            val sigLabel = doc.signatoryLabel.ifBlank { "Authorised Signature" }
             val sigPaint = Paint(termsTitlePaint).apply { textAlign = Paint.Align.RIGHT }
             canvas.drawText(sigLabel, MARGIN_R - 10f, footerTopY - 6f, sigPaint)
 
             // --- 7. FOOTER ---
             canvas.drawLine(MARGIN_L, footerTopY, MARGIN_R, footerTopY, borderPaint)
+            val thankYouPrefix = if (doc.isQuotation) {
+                "Thank you for considering ${doc.businessName.ifBlank { "Us" }}"
+            } else {
+                "Thank you for your business with ${doc.businessName.ifBlank { "Us" }}"
+            }
             canvas.drawText(
-                "Thank you for your business with ${invoice.businessName.ifBlank { "Us" }}",
+                thankYouPrefix,
                 centerX,
                 footerTopY + 12f,
                 footerPaint
             )
             val supportItems = buildList {
-                if (invoice.supportPhone.isNotBlank()) add("PHONE: ${invoice.supportPhone}")
-                if (invoice.supportEmail.isNotBlank()) add("E-MAIL: ${invoice.supportEmail}")
+                if (doc.supportPhone.isNotBlank()) add("PHONE: ${doc.supportPhone}")
+                if (doc.supportEmail.isNotBlank()) add("E-MAIL: ${doc.supportEmail}")
             }
             if (supportItems.isNotEmpty()) {
                 canvas.drawText(
@@ -563,7 +722,7 @@ object InvoicePdfGenerator {
                 )
             }
 
-            if (invoice.parsedStatus() == InvoiceStatus.VOID) {
+            if (doc.isVoid) {
                 canvas.save()
                 canvas.rotate(-28f, PAGE_WIDTH / 2f, PAGE_HEIGHT / 2f)
                 val voidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

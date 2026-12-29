@@ -19,6 +19,7 @@ data class LocalWorkspaceSnapshot(
     val profile: BusinessProfile? = null,
     val customers: List<Customer> = emptyList(),
     val invoices: List<Invoice> = emptyList(),
+    val quotations: List<Quotation> = emptyList(),
     val taxPresets: List<TaxPreset> = emptyList(),
     val recurringSchedules: List<RecurringSchedule> = emptyList()
 )
@@ -77,6 +78,8 @@ class LocalBillingStore(
             nextInvoiceNumber = profile.nextInvoiceNumber.coerceIn(1L, 9_999_999L),
             nonGstPrefix = profile.nonGstPrefix.trim().uppercase().ifEmpty { "BILL" }.take(16),
             nextNonGstInvoiceNumber = profile.nextNonGstInvoiceNumber.coerceIn(1L, 9_999_999L),
+            quotationPrefix = profile.quotationPrefix.trim().uppercase().ifEmpty { "QTN" }.take(16),
+            nextQuotationNumber = profile.nextQuotationNumber.coerceIn(1L, 9_999_999L),
             defaultCurrency = profile.defaultCurrency.trim().uppercase().ifEmpty { "INR" }.take(6),
             defaultTax1Label = profile.defaultTax1Label.trim().ifEmpty { "CGST" }.take(24),
             defaultTax1Rate = profile.defaultTax1Rate.coerceIn(0.0, 100.0),
@@ -110,6 +113,14 @@ class LocalBillingStore(
         }
         current.copy(profile = updated) to Unit
     }
+
+    override suspend fun updateQuotationSequence(userId: String, nextNumber: Long): Result<Unit> =
+        updateSnapshot { current ->
+            val base = current.profile ?: BusinessProfile(userId = workspaceId)
+            val clamped = nextNumber.coerceIn(1L, 9_999_999L)
+            val updated = base.copy(nextQuotationNumber = clamped, updatedAt = Timestamp(Date()))
+            current.copy(profile = updated) to Unit
+        }
 
     override fun observeCustomers(userId: String): Flow<List<Customer>> =
         stateFlow.map { snap -> snap.customers.sortedBy { it.accountName.lowercase() } }
@@ -222,6 +233,116 @@ class LocalBillingStore(
     override suspend fun deleteInvoice(userId: String, invoiceId: String): Result<Unit> =
         updateSnapshot { current ->
             current.copy(invoices = current.invoices.filterNot { it.id == invoiceId }) to Unit
+        }
+
+    override fun observeQuotations(userId: String): Flow<ObservedQuotations> =
+        stateFlow.map { snap ->
+            val sorted = snap.quotations.sortedWith(
+                compareByDescending<Quotation> { it.issueDateMillis }
+                    .thenByDescending { it.createdAt?.seconds ?: 0L }
+            )
+            ObservedQuotations(
+                quotations = sorted,
+                syncMetadata = SyncMetadata(
+                    fromCache = true,
+                    pendingWrites = false,
+                    isLocalOnly = true
+                )
+            )
+        }
+
+    override suspend fun saveQuotation(userId: String, quotation: Quotation): Result<String> =
+        updateSnapshot { current ->
+            require(quotation.items.isNotEmpty()) { "Quotation must have at least one line item" }
+            val now = Timestamp(Date())
+            val id = quotation.id.ifBlank { "qtn_${UUID.randomUUID().toString().take(12)}" }
+            val existing = current.quotations.firstOrNull { it.id == id }
+            val persistedStatus = when (val parsed = quotation.parsedStatus()) {
+                QuotationStatus.EXPIRED -> QuotationStatus.SENT.name
+                else -> parsed.name
+            }
+            val cleaned = quotation.copy(
+                id = id,
+                userId = workspaceId,
+                quotationNumber = quotation.quotationNumber.trim().take(40),
+                issueDateMillis = quotation.issueDateMillis.coerceAtLeast(0L),
+                validUntilMillis = quotation.validUntilMillis.coerceAtLeast(0L),
+                status = persistedStatus,
+                currencyCode = quotation.currencyCode.trim().uppercase().ifEmpty { "INR" }.take(6),
+                customerId = quotation.customerId.trim().take(128),
+                customerName = quotation.customerName.trim().take(140),
+                customerRegisteredAddress = quotation.customerRegisteredAddress.trim().take(350),
+                customerShippingAddress = quotation.customerShippingAddress.trim().take(350),
+                customerPan = quotation.customerPan.trim().uppercase().take(20),
+                customerGst = quotation.customerGst.trim().uppercase().take(30),
+                customerPhone = quotation.customerPhone.trim().take(30),
+                customerEmail = quotation.customerEmail.trim().take(120),
+                businessName = quotation.businessName.trim().ifEmpty { "My Business" }.take(140),
+                businessGst = quotation.businessGst.trim().uppercase().take(30),
+                businessAddress = quotation.businessAddress.trim().take(350),
+                businessEmail = quotation.businessEmail.trim().take(120),
+                businessPhones = quotation.businessPhones.trim().take(80),
+                supportPhone = quotation.supportPhone.trim().take(30),
+                supportEmail = quotation.supportEmail.trim().take(120),
+                signatoryLabel = quotation.signatoryLabel.trim().ifEmpty { "Authorised Signature" }.take(80),
+                items = quotation.items.take(50),
+                subtotal = quotation.subtotal.coerceAtLeast(0.0),
+                tax1Label = quotation.tax1Label.trim().take(24),
+                tax1Rate = quotation.tax1Rate.coerceIn(0.0, 100.0),
+                tax1Amount = quotation.tax1Amount.coerceAtLeast(0.0),
+                tax2Label = quotation.tax2Label.trim().take(24),
+                tax2Rate = quotation.tax2Rate.coerceIn(0.0, 100.0),
+                tax2Amount = quotation.tax2Amount.coerceAtLeast(0.0),
+                grandTotal = quotation.grandTotal.coerceAtLeast(0.0),
+                amountInWords = quotation.amountInWords.trim().ifEmpty { "Zero Only" }.take(400),
+                terms = quotation.terms.map { it.trim().take(240) }.filter { it.isNotEmpty() }.take(15),
+                notes = quotation.notes.trim().take(400),
+                convertedInvoiceId = quotation.convertedInvoiceId.trim().take(128),
+                convertedInvoiceNumber = quotation.convertedInvoiceNumber.trim().take(40),
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            val updatedList = current.quotations.filterNot { it.id == id } + cleaned
+            current.copy(quotations = updatedList) to id
+        }
+
+    override suspend fun updateQuotationStatus(
+        userId: String,
+        quotationId: String,
+        status: QuotationStatus
+    ): Result<Unit> = updateSnapshot { current ->
+        val now = Timestamp(Date())
+        val updated = current.quotations.map { q ->
+            if (q.id == quotationId) q.copy(status = status.name, updatedAt = now) else q
+        }
+        current.copy(quotations = updated) to Unit
+    }
+
+    override suspend fun markQuotationConverted(
+        userId: String,
+        quotationId: String,
+        invoiceId: String,
+        invoiceNumber: String
+    ): Result<Unit> = updateSnapshot { current ->
+        val now = Timestamp(Date())
+        val updated = current.quotations.map { q ->
+            if (q.id == quotationId) {
+                q.copy(
+                    status = QuotationStatus.CONVERTED.name,
+                    convertedInvoiceId = invoiceId.trim().take(128),
+                    convertedInvoiceNumber = invoiceNumber.trim().take(40),
+                    updatedAt = now
+                )
+            } else {
+                q
+            }
+        }
+        current.copy(quotations = updated) to Unit
+    }
+
+    override suspend fun deleteQuotation(userId: String, quotationId: String): Result<Unit> =
+        updateSnapshot { current ->
+            current.copy(quotations = current.quotations.filterNot { it.id == quotationId }) to Unit
         }
 
     override fun observeTaxPresets(userId: String): Flow<List<TaxPreset>> =
@@ -349,6 +470,8 @@ class LocalBillingStore(
         }
     }
 
+    internal fun readSnapshotSync(): LocalWorkspaceSnapshot = readSnapshotFromDisk()
+
     suspend fun replaceSnapshot(snapshot: LocalWorkspaceSnapshot): Result<Unit> =
         updateSnapshot { snapshot to Unit }
 
@@ -373,12 +496,14 @@ class LocalBillingStore(
             val profile = root.optJSONObject("profile")?.let(::decodeProfile)
             val customers = decodeArray(root.optJSONArray("customers"), ::decodeCustomer)
             val invoices = decodeArray(root.optJSONArray("invoices"), ::decodeInvoice)
+            val quotations = decodeArray(root.optJSONArray("quotations"), ::decodeQuotation)
             val presets = decodeArray(root.optJSONArray("taxPresets"), ::decodeTaxPreset)
             val recurring = decodeArray(root.optJSONArray("recurringSchedules"), ::decodeRecurring)
             LocalWorkspaceSnapshot(
                 profile = profile,
                 customers = customers,
                 invoices = invoices,
+                quotations = quotations,
                 taxPresets = presets,
                 recurringSchedules = recurring
             )
@@ -392,6 +517,7 @@ class LocalBillingStore(
             }
             put("customers", JSONArray().apply { snapshot.customers.forEach { put(encodeCustomer(it)) } })
             put("invoices", JSONArray().apply { snapshot.invoices.forEach { put(encodeInvoice(it)) } })
+            put("quotations", JSONArray().apply { snapshot.quotations.forEach { put(encodeQuotation(it)) } })
             put("taxPresets", JSONArray().apply { snapshot.taxPresets.forEach { put(encodeTaxPreset(it)) } })
             put("recurringSchedules", JSONArray().apply { snapshot.recurringSchedules.forEach { put(encodeRecurring(it)) } })
         }
@@ -465,6 +591,8 @@ class LocalBillingStore(
         put("nextInvoiceNumber", p.nextInvoiceNumber)
         put("nonGstPrefix", p.nonGstPrefix)
         put("nextNonGstInvoiceNumber", p.nextNonGstInvoiceNumber)
+        put("quotationPrefix", p.quotationPrefix)
+        put("nextQuotationNumber", p.nextQuotationNumber)
         put("defaultCurrency", p.defaultCurrency)
         put("defaultTax1Label", p.defaultTax1Label)
         put("defaultTax1Rate", p.defaultTax1Rate)
@@ -499,6 +627,8 @@ class LocalBillingStore(
             nextInvoiceNumber = o.optLong("nextInvoiceNumber", 1L),
             nonGstPrefix = o.optString("nonGstPrefix", "BILL"),
             nextNonGstInvoiceNumber = o.optLong("nextNonGstInvoiceNumber", 1L),
+            quotationPrefix = o.optString("quotationPrefix", "QTN"),
+            nextQuotationNumber = o.optLong("nextQuotationNumber", 1L),
             defaultCurrency = o.optString("defaultCurrency", "INR"),
             defaultTax1Label = o.optString("defaultTax1Label", "CGST"),
             defaultTax1Rate = o.optDouble("defaultTax1Rate", 9.0),
@@ -623,6 +753,95 @@ class LocalBillingStore(
             grandTotal = o.optDouble("grandTotal", 0.0),
             amountInWords = o.optString("amountInWords", ""),
             terms = decodeStringList(o.optJSONArray("terms")).ifEmpty { DefaultBillingConfig.defaultTerms },
+            createdAt = if (createdMillis > 0L) Timestamp(Date(createdMillis)) else null
+        )
+    }
+
+    private fun encodeQuotation(q: Quotation): JSONObject = JSONObject().apply {
+        put("id", q.id)
+        put("userId", q.userId)
+        put("quotationNumber", q.quotationNumber)
+        put("issueDateMillis", q.issueDateMillis)
+        put("validUntilMillis", q.validUntilMillis)
+        put("status", q.status)
+        put("currencyCode", q.currencyCode)
+        put("customerId", q.customerId)
+        put("customerName", q.customerName)
+        put("customerRegisteredAddress", q.customerRegisteredAddress)
+        put("customerShippingAddress", q.customerShippingAddress)
+        put("customerPan", q.customerPan)
+        put("customerGst", q.customerGst)
+        put("customerPhone", q.customerPhone)
+        put("customerEmail", q.customerEmail)
+        put("businessName", q.businessName)
+        put("businessGst", q.businessGst)
+        put("businessAddress", q.businessAddress)
+        put("businessEmail", q.businessEmail)
+        put("businessPhones", q.businessPhones)
+        put("supportPhone", q.supportPhone)
+        put("supportEmail", q.supportEmail)
+        put("signatoryLabel", q.signatoryLabel)
+        put("items", encodeLineItems(q.items))
+        put("subtotal", q.subtotal)
+        put("tax1Label", q.tax1Label)
+        put("tax1Rate", q.tax1Rate)
+        put("tax1Amount", q.tax1Amount)
+        put("tax2Label", q.tax2Label)
+        put("tax2Rate", q.tax2Rate)
+        put("tax2Amount", q.tax2Amount)
+        put("useDualTax", q.useDualTax)
+        put("nonGst", q.nonGst)
+        put("grandTotal", q.grandTotal)
+        put("amountInWords", q.amountInWords)
+        put("terms", encodeStringList(q.terms))
+        put("notes", q.notes)
+        put("convertedInvoiceId", q.convertedInvoiceId)
+        put("convertedInvoiceNumber", q.convertedInvoiceNumber)
+        put("createdAtMillis", q.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+    }
+
+    private fun decodeQuotation(o: JSONObject): Quotation {
+        val createdMillis = o.optLong("createdAtMillis", 0L)
+        return Quotation(
+            id = o.optString("id", ""),
+            userId = o.optString("userId", workspaceId),
+            quotationNumber = o.optString("quotationNumber", ""),
+            issueDateMillis = o.optLong("issueDateMillis", System.currentTimeMillis()),
+            validUntilMillis = o.optLong("validUntilMillis", System.currentTimeMillis()),
+            status = o.optString("status", QuotationStatus.DRAFT.name),
+            currencyCode = o.optString("currencyCode", "INR"),
+            customerId = o.optString("customerId", ""),
+            customerName = o.optString("customerName", ""),
+            customerRegisteredAddress = o.optString("customerRegisteredAddress", ""),
+            customerShippingAddress = o.optString("customerShippingAddress", ""),
+            customerPan = o.optString("customerPan", ""),
+            customerGst = o.optString("customerGst", ""),
+            customerPhone = o.optString("customerPhone", ""),
+            customerEmail = o.optString("customerEmail", ""),
+            businessName = o.optString("businessName", ""),
+            businessGst = o.optString("businessGst", ""),
+            businessAddress = o.optString("businessAddress", ""),
+            businessEmail = o.optString("businessEmail", ""),
+            businessPhones = o.optString("businessPhones", ""),
+            supportPhone = o.optString("supportPhone", ""),
+            supportEmail = o.optString("supportEmail", ""),
+            signatoryLabel = o.optString("signatoryLabel", "Authorised Signature"),
+            items = decodeLineItems(o.optJSONArray("items")),
+            subtotal = o.optDouble("subtotal", 0.0),
+            tax1Label = o.optString("tax1Label", "CGST"),
+            tax1Rate = o.optDouble("tax1Rate", 9.0),
+            tax1Amount = o.optDouble("tax1Amount", 0.0),
+            tax2Label = o.optString("tax2Label", "SGST"),
+            tax2Rate = o.optDouble("tax2Rate", 9.0),
+            tax2Amount = o.optDouble("tax2Amount", 0.0),
+            useDualTax = o.optBoolean("useDualTax", true),
+            nonGst = o.optBoolean("nonGst", false),
+            grandTotal = o.optDouble("grandTotal", 0.0),
+            amountInWords = o.optString("amountInWords", ""),
+            terms = decodeStringList(o.optJSONArray("terms")).ifEmpty { DefaultBillingConfig.defaultQuotationTerms },
+            notes = o.optString("notes", ""),
+            convertedInvoiceId = o.optString("convertedInvoiceId", ""),
+            convertedInvoiceNumber = o.optString("convertedInvoiceNumber", ""),
             createdAt = if (createdMillis > 0L) Timestamp(Date(createdMillis)) else null
         )
     }

@@ -86,18 +86,14 @@ class BillingDomainTest {
         val store = InMemoryLocalAuthStore()
         val manager = LocalCredentialManager(store) { fakeNow }
 
-        // Seeded demo workspace verifies cleanly with PBKDF2-HMAC-SHA256
-        val samplePwd = charArrayOf('@', 'M', 'A', 'S', 'i', 'n', '8', '2', '8', '7').concatToString()
-        val demoLogin = manager.signIn("masin9871", samplePwd)
-        assertTrue(demoLogin is LocalAuthResult.Success)
-        assertEquals("MASIN9871", (demoLogin as LocalAuthResult.Success).userId)
-        assertTrue(manager.isUsingDefaultSeedPassword("MASIN9871"))
-        assertEquals(ActiveLocalSession.LocalUser("MASIN9871"), manager.loadActiveSession())
+        // Brand new store has no pre-seeded accounts
+        assertEquals(ActiveLocalSession.None, manager.loadActiveSession())
+        assertTrue(manager.signIn("UNREGISTERED_ID", "AnyPass#2026") is LocalAuthResult.Error)
 
         // Register a new local user and change its password
         val regResult = manager.register("BIZUSER01", "CraftPass#2026")
         assertTrue(regResult is LocalAuthResult.Success)
-        assertFalse(manager.isUsingDefaultSeedPassword("BIZUSER01"))
+        assertEquals(ActiveLocalSession.LocalUser("BIZUSER01"), manager.loadActiveSession())
 
         val changeRes = manager.changePassword("BIZUSER01", "CraftPass#2026", "NewStrong@99")
         assertTrue(changeRes is LocalAuthResult.Success)
@@ -129,7 +125,7 @@ class BillingDomainTest {
         assertTrue(guest.canCreateCustomer(2))
         assertFalse(guest.canCreateCustomer(3))
 
-        val local = WorkspaceAccessPolicy.localAccount("MASIN9871")
+        val local = WorkspaceAccessPolicy.localAccount("BIZUSER01")
         assertFalse(local.isGuest)
         assertFalse(local.isCloudSynced)
         assertTrue(local.allowRecurring)

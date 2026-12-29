@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -86,6 +87,7 @@ fun CustomersScreen(
     onSaveCustomer: (Customer) -> Unit,
     onDeleteCustomer: (Customer) -> Unit,
     onCreateInvoiceForCustomer: (Customer) -> Unit,
+    onCreateQuotationForCustomer: ((Customer) -> Unit)? = null,
     onPreviewInvoice: (Invoice) -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -111,6 +113,7 @@ fun CustomersScreen(
                 selectedCustomerId = null
             },
             onCreateInvoice = { onCreateInvoiceForCustomer(selectedCustomer) },
+            onCreateQuote = onCreateQuotationForCustomer?.let { cb -> { cb(selectedCustomer) } },
             onPreviewInvoice = onPreviewInvoice
         )
     } else {
@@ -330,6 +333,7 @@ private fun CustomerDetailView(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCreateInvoice: () -> Unit,
+    onCreateQuote: (() -> Unit)? = null,
     onPreviewInvoice: (Invoice) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -458,6 +462,20 @@ private fun CustomerDetailView(
                                 Icon(Icons.Filled.Add, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("New Invoice for ${customer.accountName}")
+                            }
+                            if (onCreateQuote != null) {
+                                OutlinedButton(
+                                    onClick = onCreateQuote,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("customer_detail_new_quote_btn"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("New Quotation for ${customer.accountName}")
+                                }
                             }
                         }
                     }

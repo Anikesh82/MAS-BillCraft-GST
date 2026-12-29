@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -108,7 +109,6 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     workspace: BillingWorkspaceState,
     userEmail: String?,
-    isUsingDefaultLocalPassword: Boolean,
     onSaveProfile: (BusinessProfile) -> Unit,
     onSaveTaxPreset: (TaxPreset) -> Unit,
     onDeleteTaxPreset: (String) -> Unit,
@@ -116,6 +116,7 @@ fun SettingsScreen(
     onToggleCloudBackup: (enable: Boolean) -> Unit,
     onUpdateRecoveryEmail: (String) -> Unit,
     onRestorePortableBackup: (bundle: PortableBackupBundle, onDone: (Boolean) -> Unit) -> Unit,
+    onRecoverOfflineWorkspaces: () -> Unit = {},
     onOpenAuth: () -> Unit,
     onResetGuestData: () -> Unit,
     onSignOut: () -> Unit,
@@ -145,6 +146,8 @@ fun SettingsScreen(
     var nextInvoiceNumberText by remember(p.updatedAt) { mutableStateOf(p.nextInvoiceNumber.toString()) }
     var nonGstPrefix by remember(p.updatedAt) { mutableStateOf(p.nonGstPrefix.ifBlank { "BILL" }) }
     var nextNonGstNumberText by remember(p.updatedAt) { mutableStateOf(p.nextNonGstInvoiceNumber.toString()) }
+    var quotationPrefix by remember(p.updatedAt) { mutableStateOf(p.quotationPrefix.ifBlank { "QTN" }) }
+    var nextQuotationNumberText by remember(p.updatedAt) { mutableStateOf(p.nextQuotationNumber.coerceAtLeast(1L).toString()) }
     var defaultCurrency by remember(p.updatedAt) { mutableStateOf(p.defaultCurrency.ifBlank { "INR" }) }
     var useDualTax by remember(p.updatedAt) { mutableStateOf(p.useDualTax) }
     var tax1Label by remember(p.updatedAt) { mutableStateOf(p.defaultTax1Label.ifBlank { "CGST" }) }
@@ -287,6 +290,8 @@ fun SettingsScreen(
             nextInvoiceNumber = (nextInvoiceNumberText.toLongOrNull() ?: 1L).coerceIn(1L, 9_999_999L),
             nonGstPrefix = nonGstPrefix.trim().uppercase().ifBlank { "BILL" }.take(16),
             nextNonGstInvoiceNumber = (nextNonGstNumberText.toLongOrNull() ?: 1L).coerceIn(1L, 9_999_999L),
+            quotationPrefix = quotationPrefix.trim().uppercase().ifBlank { "QTN" }.take(16),
+            nextQuotationNumber = (nextQuotationNumberText.toLongOrNull() ?: 1L).coerceIn(1L, 9_999_999L),
             defaultCurrency = defaultCurrency,
             defaultTax1Label = tax1Label.trim().ifBlank { "CGST" },
             defaultTax1Rate = tax1RateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 9.0,
@@ -602,6 +607,29 @@ fun SettingsScreen(
                         )
                     }
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = quotationPrefix,
+                            onValueChange = { quotationPrefix = it.uppercase().take(16) },
+                            label = { Text("Quotation Prefix") },
+                            placeholder = { Text("QTN") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_quote_prefix_input")
+                        )
+                        OutlinedTextField(
+                            value = nextQuotationNumberText,
+                            onValueChange = { nextQuotationNumberText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Next Quote #") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_quote_next_seq_input")
+                        )
+                    }
+
                     val previewGst = InvoiceNumbering.formatGstNumber(
                         invoicePrefix.ifBlank { "INV" },
                         (nextInvoiceNumberText.toLongOrNull() ?: 1L).coerceAtLeast(1L)
@@ -610,13 +638,17 @@ fun SettingsScreen(
                         nonGstPrefix.ifBlank { "BILL" },
                         (nextNonGstNumberText.toLongOrNull() ?: 1L).coerceAtLeast(1L)
                     )
+                    val previewQuote = InvoiceNumbering.formatQuotationNumber(
+                        quotationPrefix.ifBlank { "QTN" },
+                        (nextQuotationNumberText.toLongOrNull() ?: 1L).coerceAtLeast(1L)
+                    )
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Next GST: $previewGst   •   Next Non-GST: $previewNonGst",
+                            text = "Next GST: $previewGst   •   Next Non-GST: $previewNonGst   •   Next Quote: $previewQuote",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -896,7 +928,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = "Capped at ${policy.maxInvoices} invoices & ${policy.maxCustomers} customers. Server backup is unavailable for unregistered guest sessions.",
+                                    text = "Capped at ${policy.maxInvoices} invoices, ${policy.maxQuotations} quotations & ${policy.maxCustomers} customers. Server backup is unavailable for unregistered guest sessions.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -964,21 +996,6 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (!policy.localUserId.isNullOrBlank() && isUsingDefaultLocalPassword) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "Tip: You are using the sample password for ${policy.localUserId}. Update it below to personalize your local security.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
                         // Explicit Opt-In Cloud Backup Switch (Disabled by Default)
                         Surface(
                             color = if (policy.isCloudSynced) {
@@ -1005,7 +1022,7 @@ fun SettingsScreen(
                                         )
                                         Text(
                                             text = if (policy.isCloudSynced) {
-                                                "ON • Syncs profile, clients, GST & Non-GST bills, and schedules."
+                                                "ON • Syncs profile, clients, GST & Non-GST bills, quotations, and schedules."
                                             } else {
                                                 "OFF • Data is NOT sent to servers (on-device only)."
                                             },
@@ -1129,6 +1146,19 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Restore File")
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRecoverOfflineWorkspaces,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_recover_device_bills_btn"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Scan & Recover Offline Device Bills")
                         }
 
                         if (!policy.localUserId.isNullOrBlank()) {

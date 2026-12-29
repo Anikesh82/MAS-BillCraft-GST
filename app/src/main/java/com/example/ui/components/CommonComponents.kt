@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.example.data.CloudMigrationPreview
 import com.example.data.Invoice
 import com.example.data.InvoiceStatus
+import com.example.data.Quotation
+import com.example.data.QuotationStatus
+import com.example.data.RecoverableWorkspace
 import com.example.data.SyncMetadata
 import com.example.domain.AppUpdateManifest
 import com.example.domain.MoneyFormatter
@@ -300,6 +304,118 @@ fun SmartDeleteInvoiceDialog(
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("cancel_delete_invoice_btn")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun QuotationStatusBadge(
+    status: QuotationStatus,
+    modifier: Modifier = Modifier
+) {
+    val (label, fg, bg) = when (status) {
+        QuotationStatus.DRAFT -> Triple("Draft", StatusOfflineSlate, StatusOfflineBg)
+        QuotationStatus.SENT -> Triple("Sent", StatusPendingAmber, StatusPendingBg)
+        QuotationStatus.ACCEPTED -> Triple("Accepted", StatusPaidGreen, StatusPaidBg)
+        QuotationStatus.DECLINED -> Triple("Declined", StatusOverdueRed, StatusOverdueBg)
+        QuotationStatus.CONVERTED -> Triple(
+            "Converted",
+            MaterialTheme.colorScheme.onPrimaryContainer,
+            MaterialTheme.colorScheme.primaryContainer
+        )
+        QuotationStatus.EXPIRED -> Triple("Expired", StatusOverdueRed, StatusOverdueBg)
+    }
+
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun SmartDeleteQuotationDialog(
+    quotation: Quotation,
+    isLatestInSeries: Boolean,
+    onDismiss: () -> Unit,
+    onDeleteAndReuseNumber: () -> Unit,
+    onDeleteKeepSequence: () -> Unit
+) {
+    val quoteKind = if (quotation.nonGst) "Non-GST estimate" else "GST quotation"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete ${quotation.quotationNumber}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isLatestInSeries) {
+                        "This is the most recent $quoteKind in your quotation sequence. Choose whether to reuse ${quotation.quotationNumber} for your next quotation or keep moving forward."
+                    } else {
+                        "A newer quotation already exists, so deleting ${quotation.quotationNumber} will keep your next quotation number unchanged to prevent duplicates."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isLatestInSeries) {
+                    Button(
+                        onClick = onDeleteAndReuseNumber,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("confirm_delete_quote_reuse_btn"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Delete & Reuse ${quotation.quotationNumber}")
+                    }
+                    OutlinedButton(
+                        onClick = onDeleteKeepSequence,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("confirm_delete_quote_keep_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) {
+                        Text("Delete & Keep Next Number")
+                    }
+                } else {
+                    Button(
+                        onClick = onDeleteKeepSequence,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("confirm_delete_quote_keep_btn"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Delete Quotation Permanently")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("cancel_delete_quotation_btn")
             ) {
                 Text("Cancel")
             }
@@ -616,6 +732,7 @@ fun LocalToCloudMigrationDialog(
                                         add("Profile: ${preview.local.businessName.ifBlank { "Configured" }}")
                                     }
                                     add("${preview.local.invoiceCount} Invoice(s)")
+                                    if (preview.local.quotationCount > 0) add("${preview.local.quotationCount} Quotation(s)")
                                     add("${preview.local.customerCount} Customer(s)")
                                     if (preview.local.taxPresetCount > 0) add("${preview.local.taxPresetCount} Preset(s)")
                                     if (preview.local.recurringCount > 0) add("${preview.local.recurringCount} Schedule(s)")
@@ -648,6 +765,7 @@ fun LocalToCloudMigrationDialog(
                                         add("Profile: ${preview.cloud.businessName.ifBlank { "Configured" }}")
                                     }
                                     add("${preview.cloud.invoiceCount} Invoice(s)")
+                                    if (preview.cloud.quotationCount > 0) add("${preview.cloud.quotationCount} Quotation(s)")
                                     add("${preview.cloud.customerCount} Customer(s)")
                                 }.joinToString(" • "),
                                 style = MonoFinancialSmall,
@@ -699,7 +817,7 @@ fun LocalToCloudMigrationDialog(
                             .testTag("migration_cloud_only_btn"),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text(if (hasCloudData) "Load Server Data Only" else "Start Fresh on Server")
+                        Text(if (hasCloudData) "Load Server Data Only" else "Enable Without Uploading (Local Stays Safe)")
                     }
                 } else {
                     Button(
@@ -930,6 +1048,7 @@ fun PortableBackupImportDialog(
                             text = buildList {
                                 if (bundle.profile?.configured() == true) add("Business Profile")
                                 add("${bundle.invoices.size} Invoice(s)")
+                                if (bundle.quotations.isNotEmpty()) add("${bundle.quotations.size} Quotation(s)")
                                 add("${bundle.customers.size} Customer(s)")
                                 if (bundle.taxPresets.isNotEmpty()) add("${bundle.taxPresets.size} Preset(s)")
                                 if (bundle.recurringSchedules.isNotEmpty()) add("${bundle.recurringSchedules.size} Schedule(s)")
@@ -969,6 +1088,119 @@ fun PortableBackupImportDialog(
                 modifier = Modifier.height(48.dp)
             ) {
                 Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun RecoverOnDeviceDataDialog(
+    workspaces: List<RecoverableWorkspace>,
+    isRecovering: Boolean,
+    onRecoverAll: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val totalInvoices = workspaces.sumOf { it.counts.invoiceCount }
+    val totalQuotations = workspaces.sumOf { it.counts.quotationCount }
+    val totalCustomers = workspaces.sumOf { it.counts.customerCount }
+
+    AlertDialog(
+        onDismissRequest = { if (!isRecovering) onDismiss() },
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.PhoneAndroid,
+                contentDescription = "Offline bills found on device",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Offline Bills Found on Phone",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = buildString {
+                        append("Found $totalInvoices invoice(s)")
+                        if (totalQuotations > 0) append(", $totalQuotations quotation(s)")
+                        append(" and $totalCustomers customer(s) saved in other offline workspace(s) on this phone. Import them into your current workspace without overwriting or deleting your original files:")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    workspaces.forEach { ws ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = ws.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = buildList {
+                                        if (ws.counts.hasProfile) add("Profile")
+                                        add("${ws.counts.invoiceCount} Invoice(s)")
+                                        if (ws.counts.quotationCount > 0) add("${ws.counts.quotationCount} Quotation(s)")
+                                        add("${ws.counts.customerCount} Customer(s)")
+                                        if (ws.counts.taxPresetCount > 0) add("${ws.counts.taxPresetCount} Preset(s)")
+                                    }.joinToString(" • "),
+                                    style = MonoFinancialSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isRecovering) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "Importing offline records...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onRecoverAll,
+                enabled = !isRecovering,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("recover_device_all_btn"),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Recover & Import All Bills")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isRecovering,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("recover_device_dismiss_btn")
+            ) {
+                Text("Skip for Now")
             }
         }
     )

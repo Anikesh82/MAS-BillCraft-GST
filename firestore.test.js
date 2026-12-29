@@ -109,6 +109,53 @@ function validInvoicePayload(uid, ts) {
   };
 }
 
+function validQuotationPayload(uid, ts) {
+  return {
+    userId: uid,
+    quotationNumber: "QTN-2026-0001",
+    issueDateMillis: 1763942400000,
+    validUntilMillis: 1765238400000,
+    status: "DRAFT",
+    currencyCode: "INR",
+    customerId: "cust_1",
+    customerName: "Horizon Builders Pvt Ltd",
+    customerRegisteredAddress: "42 Park Lane, Bengaluru - 560001",
+    customerShippingAddress: "Site Office B, Whitefield, Bengaluru",
+    customerPan: "AAAAA0000A",
+    customerGst: "29AAAAA0000A1Z5",
+    customerPhone: "+91 9811111111",
+    customerEmail: "accounts@horizon.example",
+    businessName: "Acme Studio Interiors",
+    businessGst: "27AAAAA0000A1Z5",
+    businessAddress: "100 Commerce Avenue, Mumbai - 400001",
+    businessEmail: "billing@acmestudio.example",
+    businessPhones: "+91 9800000001",
+    supportPhone: "+91 9800000002",
+    supportEmail: "support@acmestudio.example",
+    signatoryLabel: "Authorised Signature",
+    items: [
+      { description: "Conference Table", quantity: 1.0, unitPrice: 8000.0, amount: 8000.0 },
+    ],
+    subtotal: 8000.0,
+    tax1Label: "CGST",
+    tax1Rate: 9.0,
+    tax1Amount: 720.0,
+    tax2Label: "SGST",
+    tax2Rate: 9.0,
+    tax2Amount: 720.0,
+    useDualTax: true,
+    nonGst: false,
+    grandTotal: 9440.0,
+    amountInWords: "Rupees Nine Thousand Four Hundred Forty Only",
+    terms: ["This quotation is valid for 15 days from the date of issue."],
+    notes: "Prices include standard delivery in Mumbai.",
+    convertedInvoiceId: "",
+    convertedInvoiceNumber: "",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
 function validTaxPresetPayload(uid, ts) {
   return {
     userId: uid,
@@ -181,6 +228,7 @@ test("Unauthenticated user cannot read or write any collection", async () => {
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("profile").doc("business").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("customers").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("invoices").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("quotations").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("taxPresets").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("recurringSchedules").get());
 
@@ -189,6 +237,9 @@ test("Unauthenticated user cannot read or write any collection", async () => {
   );
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("invoices").doc("inv1").set(validInvoicePayload(ALICE_UID, ts))
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("quotations").doc("qtn1").set(validQuotationPayload(ALICE_UID, ts))
   );
 });
 
@@ -412,4 +463,52 @@ test("Supports optional recoveryEmail and linkedLocalUserId with length bounds o
     })
   );
 });
+
+test("Owner can CRUD Quotations, update conversion state, and isolate quotations per user", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Profile quotation sequence update
+  const profileRef = aliceDb.collection("users").doc(ALICE_UID).collection("profile").doc("business");
+  await assertSucceeds(
+    profileRef.set({
+      ...validProfilePayload(ALICE_UID, created),
+      quotationPrefix: "QTN",
+      nextQuotationNumber: 1,
+    })
+  );
+  await assertSucceeds(profileRef.update({ nextQuotationNumber: 2, updatedAt: updated }));
+
+  // Owner CRUD on Quotation
+  const quoteRef = aliceDb.collection("users").doc(ALICE_UID).collection("quotations").doc("qtn_1");
+  await assertSucceeds(quoteRef.set(validQuotationPayload(ALICE_UID, created)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("quotations").get());
+  await assertSucceeds(quoteRef.update({ status: "SENT", updatedAt: updated }));
+  await assertSucceeds(
+    quoteRef.update({
+      status: "CONVERTED",
+      convertedInvoiceId: "inv_1",
+      convertedInvoiceNumber: "INV-2026-0001",
+      updatedAt: updated,
+    })
+  );
+
+  // Cross-user isolation
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("quotations").doc("qtn_1").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("quotations").doc("qtn_1").delete());
+
+  // Validation checks: invalid status, empty items, and ghost field
+  const badStatus = validQuotationPayload(ALICE_UID, created);
+  badStatus.status = "EXPIRED"; // dynamically computed client-side, never persisted directly
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("quotations").doc("q_bad").set(badStatus));
+
+  const emptyItems = validQuotationPayload(ALICE_UID, created);
+  emptyItems.items = [];
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).collection("quotations").doc("q_empty").set(emptyItems));
+
+  await assertSucceeds(quoteRef.delete());
+});
+
 

@@ -74,6 +74,7 @@ import com.example.data.DefaultBillingConfig
 import com.example.data.Invoice
 import com.example.data.InvoiceLineItem
 import com.example.data.InvoiceStatus
+import com.example.data.Quotation
 import com.example.data.RecurringSchedule
 import com.example.domain.ClientDisplayFormatter
 import com.example.domain.CurrencyCatalog
@@ -104,26 +105,32 @@ fun InvoiceEditorScreen(
     existingInvoice: Invoice? = null,
     prefillCustomer: Customer? = null,
     prefillRecurring: RecurringSchedule? = null,
+    prefillQuotation: Quotation? = null,
     onBack: () -> Unit,
     onSave: (
         invoice: Invoice,
         saveCustomerToDirectory: Boolean,
         openPdfAfterSave: Boolean,
-        sourceRecurringId: String?
+        sourceRecurringId: String?,
+        sourceQuotationId: String?
     ) -> Unit
 ) {
     BackHandler(onBack = onBack)
 
     val profile = workspace.profile
     val isEditing = existingInvoice != null
-    val initialCustomer = remember(prefillCustomer, prefillRecurring, workspace.customers) {
-        prefillCustomer ?: prefillRecurring?.customerId?.takeIf { it.isNotBlank() }?.let { cid ->
-            workspace.customers.firstOrNull { it.id == cid }
-        }
+    val initialCustomer = remember(prefillCustomer, prefillRecurring, prefillQuotation, workspace.customers) {
+        prefillCustomer
+            ?: prefillQuotation?.customerId?.takeIf { it.isNotBlank() }?.let { cid ->
+                workspace.customers.firstOrNull { it.id == cid }
+            }
+            ?: prefillRecurring?.customerId?.takeIf { it.isNotBlank() }?.let { cid ->
+                workspace.customers.firstOrNull { it.id == cid }
+            }
     }
 
     var isNonGst by remember {
-        mutableStateOf(existingInvoice?.isNonGst ?: false)
+        mutableStateOf(existingInvoice?.isNonGst ?: prefillQuotation?.nonGst ?: false)
     }
     var hasManualInvoiceNumber by remember {
         mutableStateOf(isEditing)
@@ -145,6 +152,7 @@ fun InvoiceEditorScreen(
     var currencyCode by remember {
         mutableStateOf(
             existingInvoice?.currencyCode
+                ?: prefillQuotation?.currencyCode?.ifBlank { null }
                 ?: prefillRecurring?.currencyCode
                 ?: initialCustomer?.preferredCurrency?.ifBlank { null }
                 ?: profile.defaultCurrency.ifBlank { "INR" }
@@ -153,20 +161,33 @@ fun InvoiceEditorScreen(
 
     // Customer details
     var selectedCustomerId by remember {
-        mutableStateOf(existingInvoice?.customerId ?: initialCustomer?.id.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerId
+                ?: prefillQuotation?.customerId
+                ?: initialCustomer?.id.orEmpty()
+        )
     }
     var customerName by remember {
         mutableStateOf(
             existingInvoice?.customerName
+                ?: prefillQuotation?.customerName
                 ?: initialCustomer?.accountName
                 ?: prefillRecurring?.customerName.orEmpty()
         )
     }
     var customerRegAddress by remember {
-        mutableStateOf(existingInvoice?.customerRegisteredAddress ?: initialCustomer?.registeredAddress.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerRegisteredAddress
+                ?: prefillQuotation?.customerRegisteredAddress
+                ?: initialCustomer?.registeredAddress.orEmpty()
+        )
     }
     var customerShipAddress by remember {
-        mutableStateOf(existingInvoice?.customerShippingAddress ?: initialCustomer?.shippingAddress.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerShippingAddress
+                ?: prefillQuotation?.customerShippingAddress
+                ?: initialCustomer?.shippingAddress.orEmpty()
+        )
     }
     var sameAsRegistered by remember {
         mutableStateOf(
@@ -176,6 +197,12 @@ fun InvoiceEditorScreen(
                         ClientDisplayFormatter.addressesMatch(
                             existingInvoice.customerRegisteredAddress,
                             existingInvoice.customerShippingAddress
+                        )
+                prefillQuotation != null ->
+                    prefillQuotation.customerShippingAddress.isBlank() ||
+                        ClientDisplayFormatter.addressesMatch(
+                            prefillQuotation.customerRegisteredAddress,
+                            prefillQuotation.customerShippingAddress
                         )
                 initialCustomer != null ->
                     initialCustomer.shippingAddress.isBlank() ||
@@ -188,16 +215,32 @@ fun InvoiceEditorScreen(
         )
     }
     var customerPan by remember {
-        mutableStateOf(existingInvoice?.customerPan ?: initialCustomer?.panNumber.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerPan
+                ?: prefillQuotation?.customerPan
+                ?: initialCustomer?.panNumber.orEmpty()
+        )
     }
     var customerGst by remember {
-        mutableStateOf(existingInvoice?.customerGst ?: initialCustomer?.gstNumber.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerGst
+                ?: prefillQuotation?.customerGst
+                ?: initialCustomer?.gstNumber.orEmpty()
+        )
     }
     var customerPhone by remember {
-        mutableStateOf(existingInvoice?.customerPhone ?: initialCustomer?.phone.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerPhone
+                ?: prefillQuotation?.customerPhone
+                ?: initialCustomer?.phone.orEmpty()
+        )
     }
     var customerEmail by remember {
-        mutableStateOf(existingInvoice?.customerEmail ?: initialCustomer?.email.orEmpty())
+        mutableStateOf(
+            existingInvoice?.customerEmail
+                ?: prefillQuotation?.customerEmail
+                ?: initialCustomer?.email.orEmpty()
+        )
     }
     var saveCustomerToggle by remember { mutableStateOf(false) }
 
@@ -205,6 +248,7 @@ fun InvoiceEditorScreen(
     var useDualTax by remember {
         mutableStateOf(
             existingInvoice?.useDualTax
+                ?: prefillQuotation?.useDualTax
                 ?: prefillRecurring?.useDualTax
                 ?: profile.useDualTax
         )
@@ -212,6 +256,7 @@ fun InvoiceEditorScreen(
     var tax1Label by remember {
         mutableStateOf(
             existingInvoice?.tax1Label
+                ?: prefillQuotation?.tax1Label?.ifBlank { null }
                 ?: prefillRecurring?.tax1Label
                 ?: profile.defaultTax1Label.ifBlank { "CGST" }
         )
@@ -220,6 +265,7 @@ fun InvoiceEditorScreen(
         mutableStateOf(
             MoneyFormatter.formatTableValue(
                 existingInvoice?.tax1Rate
+                    ?: prefillQuotation?.takeUnless { it.nonGst }?.tax1Rate
                     ?: prefillRecurring?.tax1Rate
                     ?: profile.defaultTax1Rate
             )
@@ -228,6 +274,7 @@ fun InvoiceEditorScreen(
     var tax2Label by remember {
         mutableStateOf(
             existingInvoice?.tax2Label
+                ?: prefillQuotation?.tax2Label?.ifBlank { null }
                 ?: prefillRecurring?.tax2Label
                 ?: profile.defaultTax2Label.ifBlank { "SGST" }
         )
@@ -236,6 +283,7 @@ fun InvoiceEditorScreen(
         mutableStateOf(
             MoneyFormatter.formatTableValue(
                 existingInvoice?.tax2Rate
+                    ?: prefillQuotation?.takeUnless { it.nonGst }?.tax2Rate
                     ?: prefillRecurring?.tax2Rate
                     ?: profile.defaultTax2Rate
             )
@@ -245,7 +293,9 @@ fun InvoiceEditorScreen(
     // Line items
     val lineItems = remember {
         mutableStateListOf<EditableLineItem>().apply {
-            val seed = existingInvoice?.items ?: prefillRecurring?.items.orEmpty()
+            val seed = existingInvoice?.items
+                ?: prefillQuotation?.items
+                ?: prefillRecurring?.items.orEmpty()
             if (seed.isNotEmpty()) {
                 seed.forEachIndexed { idx, item ->
                     add(
@@ -401,7 +451,13 @@ fun InvoiceEditorScreen(
             amountInWords = finalCalc.amountInWords,
             terms = parsedTerms
         )
-        onSave(invoice, saveCustomerToggle, openPdfAfterSave, prefillRecurring?.id)
+        onSave(
+            invoice,
+            saveCustomerToggle,
+            openPdfAfterSave,
+            prefillRecurring?.id,
+            prefillQuotation?.id
+        )
     }
 
     Scaffold(
@@ -412,6 +468,8 @@ fun InvoiceEditorScreen(
                         when {
                             isEditing && isNonGst -> "Edit Non-GST Bill"
                             isEditing -> "Edit GST Invoice"
+                            prefillQuotation != null && isNonGst -> "Quote -> Non-GST Bill"
+                            prefillQuotation != null -> "Quote -> GST Invoice"
                             isNonGst -> "New Non-GST Bill"
                             else -> "New GST Invoice"
                         }
@@ -473,6 +531,25 @@ fun InvoiceEditorScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (prefillQuotation != null && !isEditing) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("converting_quotation_banner")
+                        ) {
+                            Text(
+                                text = "Converting ${prefillQuotation.quotationNumber} into a fresh invoice. Saving will mark that quotation Converted.",
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                }
+
                 if (validationBanner != null) {
                     item {
                         Surface(
