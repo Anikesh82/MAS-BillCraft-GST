@@ -4,9 +4,9 @@ import { ArrowLeft } from 'lucide-react';
 import { DownloadAppView } from '@/components/DownloadAppView';
 
 export const metadata: Metadata = {
-  title: 'Download MAS BillCraft GST for Android (v1.1)',
+  title: 'Download MAS BillCraft GST for Android (v1.2)',
   description:
-    'Official Android APK download page for MAS BillCraft GST v1.1 — offline GST & Non-GST billing, A4 PDF templates, and Google Cloud sync.',
+    'Official Android APK download page for MAS BillCraft GST v1.2 — GST & Non-GST quotations, offline billing, A4 PDF templates, and opt-in Cloud Backup.',
 };
 
 export default function DownloadPage() {
@@ -23,7 +23,7 @@ export default function DownloadPage() {
                 MAS BillCraft GST
               </div>
               <p className="text-[11px] text-ink-500 truncate">
-                Official Android App Download &bull; v1.1
+                Official Android App Download &bull; v1.2
               </p>
             </div>
           </Link>

@@ -1,0 +1,13 @@
+{
+  "latestVersionCode": 3,
+  "latestVersionName": "1.2",
+  "releaseDate": "2026-12-29",
+  "apkSizeLabel": "~25 MB",
+  "downloadUrl": "https://example.com/MAS-BillCraft-GST.apk",
+  "releaseNotes": [
+    "Dedicated Quotations tab separate from Invoices and Dashboard totals",
+    "GST Quotation & Non-GST Estimate modes with independent QTN-YEAR-0001 numbering",
+    "Share PDF, Save PDF (with Open PDF banner), and one-tap Convert to Invoice",
+    "Opt-in Cloud Backup for Google & User ID accounts plus on-device recovery & JSON backup v2"
+  ]
+}

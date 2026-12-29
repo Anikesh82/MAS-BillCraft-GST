@@ -57,7 +57,7 @@ export function MobileAppPromptModal() {
             </div>
             <div>
               <span className="inline-block text-[10px] font-mono uppercase tracking-[0.16em] text-paper-300">
-                Android App &bull; v1.1
+                Android App &bull; v1.2
               </span>
               <h2
                 id="mobile-app-prompt-title"
@@ -84,7 +84,7 @@ export function MobileAppPromptModal() {
           </p>
 
           <div className="rounded-lg bg-paper-50 border border-paper-300 px-3 py-2 text-[11px] text-ink-600">
-            Already have v1.0 installed? Installing v1.1 updates in place with zero data loss.
+            Already have v1.1 installed? Installing v1.2 updates in place with zero data loss.
           </div>
 
           <div className="flex flex-col gap-2">

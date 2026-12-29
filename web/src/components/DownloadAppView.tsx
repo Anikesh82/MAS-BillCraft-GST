@@ -28,25 +28,25 @@ export function DownloadAppView({ onStartWebBilling }: DownloadAppViewProps) {
       {/* Matte Charcoal Hero */}
       <div className="bg-ink-950 text-paper-100 rounded-xl p-7 sm:p-9 border border-ink-800">
         <span className="inline-block px-2.5 py-1 rounded text-[10px] font-semibold uppercase tracking-[0.18em] bg-ink-800 text-paper-200">
-          Version 1.1 &bull; Official Android Download Page
+          Version 1.2 &bull; Official Android Download Page
         </span>
         <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight mt-3 max-w-2xl">
-          Download MAS BillCraft GST v1.1 for Your Android Phone.
+          Download MAS BillCraft GST v1.2 for Your Android Phone.
         </h2>
         <p className="text-sm text-paper-300 mt-3 max-w-2xl leading-relaxed">
-          Install the native Android APK for offline-first mobile billing, Non-GST &amp; GST
-          invoicing, Firebase Google Cloud sync, and built-in online update checks—or use our
+          Install the native Android APK for offline-first mobile billing, dedicated GST &amp; Non-GST
+          quotations, opt-in Cloud Backup, and built-in online update checks—or use our
           zero-install web app on any laptop, tablet, or iPhone.
         </p>
 
         <div className="flex flex-wrap items-center gap-3 mt-6">
           <a
             href="/downloads/mas-billcraft-gst.apk"
-            download="MAS-BillCraft-GST-v1.1.apk"
+            download="MAS-BillCraft-GST-v1.2.apk"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold bg-paper-100 hover:bg-white text-ink-950 transition"
           >
             <Download className="w-4 h-4" />
-            Download Android APK (v1.1)
+            Download Android APK (v1.2)
           </a>
           <button
             type="button"
@@ -77,45 +77,45 @@ export function DownloadAppView({ onStartWebBilling }: DownloadAppViewProps) {
         </div>
       </div>
 
-      {/* What's New in v1.1 & Zero Data Loss Upgrade Notice */}
+      {/* What's New in v1.2 & Zero Data Loss Upgrade Notice */}
       <div className="bg-white rounded-xl border border-paper-300 p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2.5">
           <span className="inline-block px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-paper-200 text-umber-700">
-            What&apos;s New in v1.1
+            What&apos;s New in v1.2
           </span>
           <ul className="space-y-1.5 text-xs text-ink-700 leading-relaxed">
             <li className="flex items-start gap-2">
               <Check className="w-3.5 h-3.5 text-umber-700 mt-0.5 shrink-0" />
-              <span><strong>Non-GST (Without Tax) Mode:</strong> Generate clean bills without GSTIN or tax rows across all 3 PDF templates.</span>
+              <span><strong>Dedicated Quotations Tab:</strong> Create GST Quotations &amp; Non-GST Estimates separated cleanly from Invoices and Dashboard totals.</span>
             </li>
             <li className="flex items-start gap-2">
               <Check className="w-3.5 h-3.5 text-umber-700 mt-0.5 shrink-0" />
-              <span><strong>Separate Non-GST Numbering:</strong> Editable <span className="font-mono">BILL-0001</span> series independent of regular GST invoices.</span>
+              <span><strong>Separate Quotation Numbering:</strong> Editable <span className="font-mono">QTN-YEAR-0001</span> series independent of GST &amp; Non-GST invoice sequences.</span>
             </li>
             <li className="flex items-start gap-2">
               <Check className="w-3.5 h-3.5 text-umber-700 mt-0.5 shrink-0" />
-              <span><strong>Smart Delete &amp; GST Void:</strong> Reuse the latest deleted number or mark GST invoices as Void without breaking audit records.</span>
+              <span><strong>Share, Save &amp; Convert to Invoice:</strong> Share or save A4 Quotation PDFs (with Open PDF banner) and convert quotes into fresh invoices in one tap.</span>
             </li>
             <li className="flex items-start gap-2">
               <Check className="w-3.5 h-3.5 text-umber-700 mt-0.5 shrink-0" />
-              <span><strong>Built-in Update Checker:</strong> Optional New Version popup using a tiny &lt; 1 KB manifest check at <span className="font-mono">/downloads/version.json</span>.</span>
+              <span><strong>Opt-In Cloud Backup &amp; Recovery:</strong> Server backup stays OFF by default until enabled; includes on-device recovery and JSON backup v2.</span>
             </li>
           </ul>
         </div>
         <div className="bg-paper-50 border border-paper-300 rounded-lg p-4 flex flex-col justify-between gap-3">
           <div className="space-y-1.5">
             <h3 className="text-sm font-semibold text-ink-950">
-              Upgrading from v1.0? Do Not Uninstall.
+              Upgrading from v1.1? Do Not Uninstall.
             </h3>
             <p className="text-xs text-ink-600 leading-relaxed">
-              Simply download the v1.1 APK and tap <strong>Update</strong> when Android prompts you.
-              Because v1.1 uses the exact same app ID and signing key with a higher build number,
+              Simply download the v1.2 APK and tap <strong>Update</strong> when Android prompts you.
+              Because v1.2 uses the exact same app ID and signing key with a higher build number,
               Android upgrades in place and keeps all your local accounts, Guest Mode bills, and
-              cloud-synced invoices intact.
+              cloud-synced records intact.
             </p>
           </div>
           <p className="text-[11px] font-mono text-ink-500">
-            Manifest endpoint: /downloads/version.json &bull; Build 2 (v1.1)
+            Manifest endpoint: /downloads/version.json &bull; Build 3 (v1.2)
           </p>
         </div>
       </div>
@@ -159,13 +159,13 @@ export function DownloadAppView({ onStartWebBilling }: DownloadAppViewProps) {
           {[
             {
               step: '01',
-              title: 'Download APK (v1.1)',
-              body: 'Tap Download Android APK above on your phone to save the latest signed v1.1 package.',
+              title: 'Download APK (v1.2)',
+              body: 'Tap Download Android APK above on your phone to save the latest signed v1.2 package.',
             },
             {
               step: '02',
               title: 'Install or Update In Place',
-              body: 'Tap the downloaded file. If upgrading from v1.0, Android updates right over the old app with zero data loss.',
+              body: 'Tap the downloaded file. If upgrading from v1.1, Android updates right over the old app with zero data loss.',
             },
             {
               step: '03',
